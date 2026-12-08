@@ -13,7 +13,7 @@ def desired_follow_distance(v_ego, v_lead, t_follow=None):
     t_follow = get_T_FOLLOW()
   # The OCP minimises a cost built around the speed-scaled stop gap, so the steady
   # state this fork converges to uses the scaled distance. At v_ego = 0 that is
-  # STOP_DISTANCE * STOP_DISTANCE_LOW_FACTOR (2.7 m), not the full STOP_DISTANCE.
+  # STOP_DISTANCE * STOP_DISTANCE_LOW_FACTOR, not the full STOP_DISTANCE.
   return get_safe_obstacle_distance_scaled(v_ego, t_follow) - get_stopped_equivalence_factor(v_lead)
 
 def run_following_distance_simulation(v_lead, t_end=100.0, e2e=False, personality=0):
