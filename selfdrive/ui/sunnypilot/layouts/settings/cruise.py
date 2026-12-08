@@ -57,6 +57,11 @@ class CruiseLayout(Widget):
       description=tr("Ignore negative pitch compensation so downhill deceleration is not added."),
       param="disable_downhill_comp_UI")
 
+    self.edge_gentle_accel_toggle = toggle_item_sp(
+      title=tr("Ford Edge Gentle Acceleration"),
+      description=tr("Limit C3 acceleration requests to 1.0 m/s². Turn off to use the original acceleration limits. This does not limit engine RPM."),
+      param="FordEdgeGentleAcceleration")
+
     self.adj_truck_toggle = toggle_item_sp(
       title=tr("Avoid Large Vehicles in Adjacent Lanes"),
       description=tr("Detect large vehicles (trucks, buses) in the adjacent lane and shift the car gently "
@@ -110,6 +115,7 @@ class CruiseLayout(Widget):
       self.icbm_toggle,
       self.dec_toggle,
       self.bp_downhill_comp_toggle,
+      self.edge_gentle_accel_toggle,
       self.adj_truck_toggle,
       self.scc_v_toggle,
       self.scc_m_toggle,
@@ -198,6 +204,9 @@ class CruiseLayout(Widget):
 
       is_ford = ui_state.CP.brand == "ford"
       self.bp_downhill_comp_toggle.set_visible(is_ford)
+      is_edge = is_ford and ui_state.CP.carFingerprint == "FORD_EDGE_MK2"
+      self.edge_gentle_accel_toggle.set_visible(is_edge)
+      self.edge_gentle_accel_toggle.action_item.set_enabled(is_edge and has_long and ui_state.is_offroad())
       self.adj_truck_toggle.set_visible(is_ford)
 
       if has_long or has_icbm:
@@ -218,6 +227,7 @@ class CruiseLayout(Widget):
       self.icbm_toggle.action_item.set_enabled(False)
       self.icbm_toggle.set_description(tr(ONROAD_ONLY_DESCRIPTION))
       self.bp_downhill_comp_toggle.set_visible(False)
+      self.edge_gentle_accel_toggle.set_visible(False)
       self.bp_downhill_comp_toggle.action_item.set_enabled(False)
       self.adj_truck_toggle.set_visible(False)
       self.adj_truck_toggle.action_item.set_enabled(False)

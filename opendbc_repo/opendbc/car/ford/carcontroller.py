@@ -20,6 +20,9 @@ VisualAlert = structs.CarControl.HUDControl.VisualAlert
 
 # Soften stock/OP positive accel a bit when fusion is active (m/s^2)
 FUSION_ACCEL_SOFT_MAX = 1.2
+# Driver preference for this Edge: cap positive C3 acceleration after stock/OP fusion.
+# This is an acceleration-request cap, not an engine RPM limit.
+EDGE_GENTLE_ACCEL_MAX = 1.0  # m/s^2
 # Ford stock ACC typically cannot *initially* set/enable below ~20 mph
 FUSION_STOCK_MIN_V = 20.0 * CV.MPH_TO_MS  # ~8.94 m/s
 # Above this speed, ignore stock braking — OP owns decel (stock false brakes off-highway)
@@ -247,6 +250,7 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
 
     self._params = None
     self._fusion_enabled = False
+    self._edge_gentle_accel_enabled = True
     self._fusion_stop_go = False
     # Latched once stock ACC has successfully been active above min engage speed
     self._stock_acc_session = False
@@ -312,6 +316,7 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
         from openpilot.common.params import Params
         self._params = Params()
       self._fusion_enabled = self._params.get_bool("FordStockAccFusion")
+      self._edge_gentle_accel_enabled = bool(self._params.get("FordEdgeGentleAcceleration", return_default=True))
     except Exception:
       # Keep last known values if params unavailable
       pass
@@ -486,8 +491,10 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
           # Keep gas/brake channels aligned so creep-skip cannot leave gas>0 with brake_request
           gas = accel
 
-      accel = float(np.clip(accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX))
-      gas = float(np.clip(gas, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX))
+      positive_accel_max = (EDGE_GENTLE_ACCEL_MAX if self.CP.carFingerprint == CAR.FORD_EDGE_MK2 and
+                            self._edge_gentle_accel_enabled else CarControllerParams.ACCEL_MAX)
+      accel = float(np.clip(accel, CarControllerParams.ACCEL_MIN, positive_accel_max))
+      gas = float(np.clip(gas, CarControllerParams.ACCEL_MIN, positive_accel_max))
 
       lead_d, lead_v_rel = self._get_filtered_lead_state(CS.out.vEgo)
       (self._low_speed_gentle_brake_active, self._low_speed_zigzag_phase,

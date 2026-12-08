@@ -196,6 +196,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"UiAlertLogEnable", {PERSISTENT | BACKUP, BOOL, "0"}},
     // Ford stock ACC + OP longitudinal fusion (developer)
     {"FordStockAccFusion", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"FordEdgeGentleAcceleration", {PERSISTENT | BACKUP, BOOL, "1"}},
     // BluePilot Ford HEV telemetry availability flags (written by CarState at startup)
     {"FordPrefHevDataAvailable", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"FordPrefHevBattDataAvailable", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
