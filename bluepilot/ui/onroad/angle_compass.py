@@ -61,7 +61,7 @@ class AngleCompass:
 
     # Dark halo keeps the instrument readable over bright road scenes
     backdrop_radius = float(radius + max(12, radius * 0.10))
-    rl.draw_circle_gradient(int(center_x), int(center_y), backdrop_radius,
+    rl.draw_circle_gradient(center, backdrop_radius,
                             rl.Color(0, 0, 0, 120), rl.Color(0, 0, 0, 0))
 
     # Outer glow rings
@@ -105,7 +105,7 @@ class AngleCompass:
     self._draw_ball_half(center, ball_radius, horizon_dir, normal, pitch_offset, 1, rl.Color(122, 78, 45, 225))
 
     # Glass highlight
-    rl.draw_circle_gradient(int(center_x - ball_radius * 0.28), int(center_y - ball_radius * 0.34),
+    rl.draw_circle_gradient(rl.Vector2(center_x - ball_radius * 0.28, center_y - ball_radius * 0.34),
                             float(ball_radius * 0.62), rl.Color(255, 255, 255, 30), rl.Color(255, 255, 255, 0))
     rl.draw_ring(center, ball_radius + 1, ball_radius + 2, 0, 360, 64, rl.Color(0, 0, 0, 90))
     rl.draw_ring(center, ball_radius - 3, ball_radius, 0, 360, 64, rl.Color(255, 255, 255, 235))
