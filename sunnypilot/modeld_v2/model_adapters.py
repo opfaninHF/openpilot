@@ -202,7 +202,9 @@ class NativeTinygradAdapter(BaseModelAdapter):
     else:
       self.run_warp = self._load_warp()
       shapes = {'tfm': (2, 3, 3)} | {name: shape for name, (shape, _) in self.input_shapes.items()
-                                     if name not in self.state_pairs and name != 'new_img'}
+                                     if name not in self.state_pairs and name not in ('new_img', 'light_img')}
+      if 'light_img' in self.input_shapes:
+        shapes['light_tfm'] = (3, 3)
       npy_size = sum(round_up(math.prod(shape) * 4, 128) for shape in shapes.values())
       self.packed_input = np.zeros(npy_size + 2 * self.warp_frame_size, dtype=np.uint8)
       self.input_host = Tensor(self.packed_input, device='NPY')._buffer()
@@ -216,6 +218,14 @@ class NativeTinygradAdapter(BaseModelAdapter):
       self.frames = self.packed_input[npy_size:].reshape(2, self.warp_frame_size)
       self.warp_inputs = {'input_frame': input_view(self.input_device, self.frames.shape, dtypes.uint8, npy_size),
                           'M_inv': self.input_queues.pop('tfm')}
+      if 'light_tfm' in self.numpy_inputs:
+        from openpilot.common.hardware.hw import Paths
+        light_warp_path = Path(Paths.model_root()) / f'driving_lightwarp_{self.cam_w}x{self.cam_h}_tinygrad.pkl'
+        self.run_light_warp = load_model(str(light_warp_path))['run']
+        self.light_warp_inputs = {
+          'frame': input_view(self.input_device, (self.warp_frame_size,), dtypes.uint8, npy_size),
+          'M_inv': self.input_queues.pop('light_tfm'),
+        }
 
     self.outputs = {name: Tensor(np.zeros(shape, dtype=dtype), device=device).realize() for name, (shape, dtype, device) in self.jits['output_specs'].items()}
     for name, next_name in self.state_pairs.items():
@@ -240,6 +250,8 @@ class NativeTinygradAdapter(BaseModelAdapter):
     else:
       self.input_device.copy_from(self.input_host)
       self.input_queues['new_img'] = self.run_warp(**self.warp_inputs)
+      if 'light_tfm' in self.numpy_inputs:
+        self.input_queues['light_img'] = self.run_light_warp(**self.light_warp_inputs)
       self.run_model(output_buffers=self.outputs, **self.input_queues)
     return self.outputs['outputs']
 

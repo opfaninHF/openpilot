@@ -16,6 +16,14 @@ from openpilot.cereal import custom
 
 
 GITHUB_RAW = "https://raw.githubusercontent.com/"
+CHRONOS_1_1_REF = "cc2fd49db586d9d01ef97d90a0fb98cbe11f92c2"
+# The official QCOM light warps share Chronos 1.1's Adreno 630 target.
+LIGHT_WARP_ROOT = ("https://media.githubusercontent.com/media/sunnypilot/sunnypilot/"
+                   "e3856e8cbb0421af5b5c9caf366dc28bbcea2177/openpilot/sunnypilot/modeld_v2/models/")
+LIGHT_WARP_SHA256 = {
+  "driving_lightwarp_1344x760_tinygrad.pkl": "580fadf61ded34b4b19f0ba1f5e4b61c0ea489ca34a0952ccf2878593e3f68c4",
+  "driving_lightwarp_1928x1208_tinygrad.pkl": "44700f3533abb3e65232c8aca46b48384a59218545ed6bb505c5d4762204359b",
+}
 
 
 def manifest_urls(url: str) -> list[str]:
@@ -75,14 +83,29 @@ class ModelParser:
     model_bundle.index = int(bundle["index"])
     model_bundle.internalName = bundle["short_name"]
     model_bundle.displayName = bundle["display_name"]
-    model_bundle.models = [ModelParser._parse_model(model) for model in bundle.get("models",[])]
+    models = bundle.get("models", [])
+    overrides = bundle.get("overrides", {})
+    # v26 publishes the same bundle under its experiment name. Download the supporting
+    # warps with the bundle so activation is gated on their SHA-256 checks as well.
+    if bundle.get("ref") == CHRONOS_1_1_REF and not bundle.get("is_big") and models:
+      model_bundle.internalName = "C1.1"
+      model_bundle.displayName = "Chronos 1.1 (December 02, 2026)"
+      overrides = overrides | {"folder": "sunnypilot Models"}
+      models = models + [
+        {"type": "chunked", "artifact": {
+          "file_name": name,
+          "download_uri": {"url": LIGHT_WARP_ROOT + name, "sha256": sha256},
+        }}
+        for name, sha256 in LIGHT_WARP_SHA256.items()
+      ]
+    model_bundle.models = [ModelParser._parse_model(model) for model in models]
     model_bundle.status = 0
     model_bundle.generation = int(bundle["generation"])
     model_bundle.environment = bundle["environment"]
     model_bundle.runner = bundle.get("runner", custom.ModelManagerSP.Runner.snpe)
     model_bundle.is20hz = bundle.get("is_20hz", False)
     model_bundle.minimumSelectorVersion = int(bundle["minimum_selector_version"])
-    model_bundle.overrides = ModelParser._parse_overrides(bundle.get("overrides", {}))
+    model_bundle.overrides = ModelParser._parse_overrides(overrides)
     model_bundle.ref = bundle.get("ref")
 
     return model_bundle
