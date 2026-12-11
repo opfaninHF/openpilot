@@ -453,8 +453,9 @@ def manifest_bundle(short_name: str, ref: str, index: int = 0, is_big: bool = Fa
 
 def manifest_params(qcom_manifest, chestnut_manifest=None):
   values = {
-    "ModelManager_ModelsCache": qcom_manifest,
-    "ModelManager_ModelsCache_Chestnut": chestnut_manifest or {"bundles": [manifest_bundle("big", "bbb", is_big=True)]},
+    "ModelManager_ModelsCache": {"_manifest_url": ModelFetcher.MODEL_URL} | qcom_manifest,
+    "ModelManager_ModelsCache_Chestnut": {"_manifest_url": ModelFetcher.MODEL_URL_CHESTNUT} | (
+      chestnut_manifest or {"bundles": [manifest_bundle("big", "bbb", is_big=True)]}),
     "ModelManager_LastSyncTime": int(time.monotonic() * 1e9),
     "ModelManager_LastSyncTime_Chestnut": int(time.monotonic() * 1e9),
   }
@@ -491,6 +492,29 @@ class TestModelFetcher(unittest.TestCase):
     with mock.patch.object(fetcher, "_fetch_and_cache_models", side_effect=AssertionError("cache should be used")):
       assert [bundle.ref for bundle in fetcher.get_bundles_for_source("qcom")] == ["aaa"]
       assert [bundle.ref for bundle in fetcher.get_bundles_for_source("chestnut")] == ["bbb"]
+
+  def test_previous_catalog_is_refetched_even_if_fresh(self):
+    previous_url = ModelFetcher.MODEL_URL.replace("_v27.json", "_v26.json")
+    fetcher = ModelFetcher(manifest_params({"_manifest_url": previous_url, "bundles": [manifest_bundle("old", "aaa")]}))
+    with self.refetch(fetcher, manifest_bundle("new", "bbb")) as fetch:
+      assert [bundle.ref for bundle in fetcher.get_bundles_for_source("qcom")] == ["bbb"]
+      fetch.assert_called_once_with("qcom")
+
+    with mock.patch.object(fetcher, "_fetch_and_cache_models", return_value=None):
+      assert [bundle.ref for bundle in fetcher.get_bundles_for_source("qcom")] == ["aaa"]
+
+  def test_both_chronos_models_require_the_official_light_warps(self):
+    models = [
+      manifest_bundle("chronos", "89881bd50b7501f90ebb5b9626b9b1271ed05b3b"),
+      manifest_bundle("c1.1", "cc2fd49db586d9d01ef97d90a0fb98cbe11f92c2"),
+      manifest_bundle("sharp", "da491579b8ea8be37c8f14e79beb1d87ead5dbb6"),
+    ]
+    chronos, chronos_1_1, sharp = ModelFetcher(mock.MagicMock()).model_parser.parse_models({"bundles": models})
+    for bundle in (chronos, chronos_1_1):
+      assert [model.artifact.fileName for model in bundle.models][1:] == [
+        "driving_lightwarp_1344x760_tinygrad.pkl", "driving_lightwarp_1928x1208_tinygrad.pkl",
+      ]
+    assert [model.artifact.fileName for model in sharp.models] == ["sharp.pkl"]
 
   def test_unusable_cache_is_refetched(self):
     stale = {**manifest_bundle("small", "aaa"), "minimum_selector_version": "16"}  # parses to zero valid bundles

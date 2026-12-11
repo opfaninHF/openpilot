@@ -17,7 +17,11 @@ from openpilot.cereal import custom
 
 GITHUB_RAW = "https://raw.githubusercontent.com/"
 CHRONOS_1_1_REF = "cc2fd49db586d9d01ef97d90a0fb98cbe11f92c2"
-# The official QCOM light warps share Chronos 1.1's Adreno 630 target.
+QCOM_LIGHT_WARP_MODELS = {
+  "89881bd50b7501f90ebb5b9626b9b1271ed05b3b",  # Chronos
+  CHRONOS_1_1_REF,
+}
+# The official QCOM light warps share the models' Adreno 630 target.
 LIGHT_WARP_ROOT = ("https://media.githubusercontent.com/media/sunnypilot/sunnypilot/"
                    "e3856e8cbb0421af5b5c9caf366dc28bbcea2177/openpilot/sunnypilot/modeld_v2/models/")
 LIGHT_WARP_SHA256 = {
@@ -85,12 +89,14 @@ class ModelParser:
     model_bundle.displayName = bundle["display_name"]
     models = bundle.get("models", [])
     overrides = bundle.get("overrides", {})
-    # v26 publishes the same bundle under its experiment name. Download the supporting
-    # warps with the bundle so activation is gated on their SHA-256 checks as well.
-    if bundle.get("ref") == CHRONOS_1_1_REF and not bundle.get("is_big") and models:
+    ref = bundle.get("ref")
+    # Keep the official label when falling back to a previously cached v26 catalog.
+    if ref == CHRONOS_1_1_REF and not bundle.get("is_big"):
       model_bundle.internalName = "C1.1"
       model_bundle.displayName = "Chronos 1.1 (December 02, 2026)"
       overrides = overrides | {"folder": "sunnypilot Models"}
+    # Include supporting warps in the bundle's existing SHA-256 and activation checks.
+    if ref in QCOM_LIGHT_WARP_MODELS and not bundle.get("is_big") and models:
       models = models + [
         {"type": "chunked", "artifact": {
           "file_name": name,
@@ -106,7 +112,7 @@ class ModelParser:
     model_bundle.is20hz = bundle.get("is_20hz", False)
     model_bundle.minimumSelectorVersion = int(bundle["minimum_selector_version"])
     model_bundle.overrides = ModelParser._parse_overrides(overrides)
-    model_bundle.ref = bundle.get("ref")
+    model_bundle.ref = ref
 
     return model_bundle
 
@@ -155,7 +161,7 @@ class ModelCache:
 
 class ModelFetcher:
   """Handles fetching and caching of model data from remote source"""
-  MODEL_URL = "https://raw.githubusercontent.com/sunnypilot/sunnypilot-models/refs/heads/gh-pages/docs/driving_models_v26.json"
+  MODEL_URL = "https://raw.githubusercontent.com/sunnypilot/sunnypilot-models/refs/heads/gh-pages/docs/driving_models_v27.json"
   MODEL_URL_CHESTNUT = "https://raw.githubusercontent.com/sunnypilot/sunnypilot-models/refs/heads/gh-pages/docs/driving_models_chestnut_v28.json"
 
   MODEL_SOURCES = {
@@ -203,7 +209,7 @@ class ModelFetcher:
 
         parsed = self.model_parser.parse_models(json_data)
         if parsed:
-          self.model_caches[source].set(json_data)
+          self.model_caches[source].set(json_data | {"_manifest_url": model_url})
           cloudlog.debug(f"Successfully updated models cache for {source} from {url}")
           return parsed
         errors.append(f"{url}: no compatible model bundles")
@@ -233,7 +239,8 @@ class ModelFetcher:
 
     cached_data, is_expired = self.model_caches[source].get()
 
-    if cached_data and not is_expired:
+    model_url, _ = self.MODEL_SOURCES[source]
+    if cached_data and not is_expired and cached_data.get("_manifest_url") == model_url:
       # a source is refetched over a mismatch at most once per process: if the fresh
       # manifest still mismatches, the URL is authoritative and the cache is trusted
       if self._cache_matches_source(source, cached_data) or source in self._refetched:
