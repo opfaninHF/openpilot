@@ -118,8 +118,6 @@ def main():
   while not vipc_client.connect(False):
     time.sleep(0.1)
   assert vipc_client.is_connected()
-  if not vipc_client.width or not vipc_client.height or not vipc_client.buffer_len:
-    raise RuntimeError("Driver camera stream unavailable: camerad returned no driver buffers. Check camera hardware and camerad logs.")
   cloudlog.warning(f"connected with buffer size: {vipc_client.buffer_len}")
 
   model = ModelState(vipc_client.width, vipc_client.height)
