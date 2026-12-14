@@ -15,3 +15,7 @@ system/hardware/tici/updater filter=lfs diff=lfs merge=lfs -text
 
 # Ship acados TICI binaries directly (avoid git-lfs on device deploy).
 third_party/acados/larch64/** -filter=lfs -diff=lfs -merge=lfs
+
+# The prebuilt release ships generated font atlases as ordinary Git blobs.
+selfdrive/assets/fonts/*.png -filter -diff -merge -text
+system/hardware/tici/updater -filter -diff -merge -text
