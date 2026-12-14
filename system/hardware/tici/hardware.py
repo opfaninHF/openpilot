@@ -317,6 +317,10 @@ class Tici(HardwareBase):
       gov = 'ondemand' if powersave_enabled else 'performance'
       sudo_write(gov, f'/sys/devices/system/cpu/cpufreq/policy{n}/scaling_governor')
 
+    # Restore camera and GPU IRQ affinity only after their target CPUs are online.
+    if powersave_enabled:
+      return
+
     # *** IRQ config ***
 
     # GPU, modeld core
