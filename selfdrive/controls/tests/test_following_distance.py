@@ -4,7 +4,7 @@ from openpilot.common.parameterized import parameterized_class
 
 from cereal import log
 
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import adjust_longitudinal_personality, cycle_longitudinal_personality, get_safe_obstacle_distance_scaled, get_stopped_equivalence_factor, get_T_FOLLOW
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import adjust_longitudinal_personality, cycle_longitudinal_personality, get_jerk_factor, get_safe_obstacle_distance_scaled, get_stopped_equivalence_factor, get_T_FOLLOW
 from openpilot.selfdrive.test.longitudinal_maneuvers.maneuver import Maneuver
 
 
@@ -49,14 +49,15 @@ class TestFollowingDistance:
     assert simulation_steady_state == pytest.approx(correct_steady_state, abs=err_ratio * correct_steady_state + abs_err_margin)
 
 
-@pytest.mark.parametrize(("personality", "expected_t_follow"), [
-  (log.LongitudinalPersonality.aggressive, 0.80),
-  (log.LongitudinalPersonality.standard, 1.10),
-  (log.LongitudinalPersonality.steady, 1.40),
-  (log.LongitudinalPersonality.relaxed, 1.70),
+@pytest.mark.parametrize(("personality", "expected_t_follow", "expected_jerk_factor"), [
+  (log.LongitudinalPersonality.aggressive, 0.75, 0.5),
+  (log.LongitudinalPersonality.standard, 1.00, 0.5),
+  (log.LongitudinalPersonality.steady, 1.25, 0.5),
+  (log.LongitudinalPersonality.relaxed, 1.45, 1.0),
 ])
-def test_follow_time_gap_uses_saved_personality(personality, expected_t_follow):
+def test_follow_time_gap_uses_saved_personality(personality, expected_t_follow, expected_jerk_factor):
   assert get_T_FOLLOW(personality) == pytest.approx(expected_t_follow)
+  assert get_jerk_factor(personality) == pytest.approx(expected_jerk_factor)
 
 
 @pytest.mark.parametrize(("personality", "next_personality"), [

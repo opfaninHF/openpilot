@@ -2,11 +2,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from opendbc.can import CANParser
+from opendbc.can import CANPacker, CANParser
 from opendbc.car.ford.carcontroller import (
   FUSION_STOCK_GO_DEBOUNCE_CYCLES,
   LOW_SPEED_GENTLE_BRAKE_JERK,
   LOW_SPEED_GENTLE_BRAKE_ZIGZAG_ACCEL_MAX_FRAMES,
+  RADAR_LEAD_MAX_AGE_S,
+  VISION_LEAD_MAX_AGE_S,
   CarController,
   LateralAngleExt,
   LateralBaseExt,
@@ -14,11 +16,16 @@ from opendbc.car.ford.carcontroller import (
   _ZIGZAG_IN_ACCEL,
   _ZIGZAG_WAIT_ACCEL,
   _ZIGZAG_WAIT_DECEL,
+  _lead_message_fresh,
+  highway_follow_gas,
   update_low_speed_gentle_brake,
 )
 from opendbc.car import DT_CTRL, Bus, structs
 from opendbc.car.ford import carcontroller
-from opendbc.car.ford.values import CAR, DBC, CarControllerParams
+from opendbc.car.ford.fordcan import CanBus
+from opendbc.car.ford.values import CAR, DBC, CarControllerParams, FordFlags
+from opendbc.sunnypilot.car.ford import fordcan_ext
+from opendbc.sunnypilot.car.ford.lateral_angle_ext import PATH_ANGLE_LIMIT
 
 
 def test_low_speed_decel_accel_decel_under_six_seconds_is_rate_limited():
@@ -159,30 +166,73 @@ def edge_acc(monkeypatch):
 
 
 def test_highway_coast_respects_lead_freshness_and_driver_override(edge_acc):
-  _, _, cs, lead, run = edge_acc
+  controller, cc, cs, lead, run = edge_acc
+  controller.ss = SimpleNamespace(personality=2)  # steady -> 1.25s
   assert run(1.4)["AccPrpl_A_Rq"] == pytest.approx(0.2)
-  lead.vRel = -1.
+  # 上坡 (>0.02 rad) 或远车不做 0.2 限幅
+  cc.orientationNED = [0., 0.05, 0.]
+  assert run(1.4)["AccPrpl_A_Rq"] == pytest.approx(1.)
+  cc.orientationNED = [0., 0.0, 0.]
+  lead.dRel = 90.
+  assert run(1.4)["AccPrpl_A_Rq"] == pytest.approx(1.)
+  lead.dRel = 35.
+  # closing 进入门槛与滞回
+  lead.vRel = -0.2
   assert run(1.4)["AccPrpl_A_Rq"] == pytest.approx(0.)
+  lead.vRel = -0.05
+  assert run(1.4)["AccPrpl_A_Rq"] == pytest.approx(0.)
+  lead.vRel = 0.0
+  assert run(1.4)["AccPrpl_A_Rq"] == pytest.approx(0.2)
+  # 激进档 (0.75s) 对应更近的 closing 距离门槛
+  controller.ss = SimpleNamespace(personality=0)
+  lead.vRel = -0.2
+  lead.dRel = 35.
+  assert run(1.4)["AccPrpl_A_Rq"] == pytest.approx(1.)
+  lead.dRel = 20.
+  assert run(1.4)["AccPrpl_A_Rq"] == pytest.approx(0.)
+  # 踩油门、消息过期、降速退出
   cs.out.gasPressed = True
   assert run(1.4)["AccPrpl_A_Rq"] == pytest.approx(1.)
   cs.out.gasPressed = False
-  assert run(1.4, now=1_200_000_000)["AccPrpl_A_Rq"] == pytest.approx(1.)
+  assert run(1.4, now=1_250_000_000)["AccPrpl_A_Rq"] == pytest.approx(1.)
   cs.out.vEgo = 19.
   assert run(1.4)["AccPrpl_A_Rq"] == pytest.approx(1.)
 
 
-def test_no_lead_keeps_braking_and_removes_positive_gas_when_braking(edge_acc):
-  _, cc, cs, lead, run = edge_acc
+def test_lead_message_fresh_clock_skew_and_timeouts(edge_acc):
+  controller, _, _, _, _ = edge_acc
+  sm = controller.sm
+  assert _lead_message_fresh(sm, "radarState", 0.98, RADAR_LEAD_MAX_AGE_S)
+  assert _lead_message_fresh(sm, "radarState", 1.19, RADAR_LEAD_MAX_AGE_S)
+  assert not _lead_message_fresh(sm, "radarState", 1.21, RADAR_LEAD_MAX_AGE_S)
+  assert _lead_message_fresh(sm, "modelV2", 1.28, VISION_LEAD_MAX_AGE_S)
+  assert not _lead_message_fresh(sm, "modelV2", 1.32, VISION_LEAD_MAX_AGE_S)
+
+
+def test_no_lead_keeps_braking_and_avoids_hysteresis_gas_lockout(edge_acc):
+  controller, cc, cs, lead, run = edge_acc
   lead.status = False
   for _ in range(30):
     braking = run(-1.)
   assert braking["AccBrkTot_A_Rq"] == pytest.approx(-1., abs=0.003)
   assert braking["AccBrkDecel_B_Rq"] == 1
+  # 轻刹后平路发出 0.15 m/s^2 正向请求：即便 brake_request 仍处 +0.3 滞回区，也不应锁死油门
+  cs.out.vEgo = 5.
+  cc.orientationNED = [0., 0., 0.]
+  gentle_resume = run(0.15)
+  assert controller.brake_request
+  assert gentle_resume["AccPrpl_A_Rq"] == pytest.approx(0.15)
+  # 陡下坡净负请求或 stopping 时仍必须撤销油门
   cs.out.vEgo = 1.
   cc.orientationNED = [0., -0.10, 0.]
   hold = run(0.4)
   assert hold["AccBrkDecel_B_Rq"] == 1
   assert hold["AccPrpl_A_Rq"] == CarControllerParams.INACTIVE_GAS
+  cc.orientationNED = [0., 0., 0.]
+  cc.actuators.longControlState = LongCtrlState.stopping
+  stopped = run(0.4)
+  assert stopped["AccStopStat_B_Rq"] == 1
+  assert stopped["AccPrpl_A_Rq"] == CarControllerParams.INACTIVE_GAS
 
 
 def test_stock_pullaway_waits_for_planner_stop_release(edge_acc):
@@ -214,4 +264,43 @@ def test_vision_fallback_uses_radar_coordinates(edge_acc):
   assert d_rel == pytest.approx(1.68)
   assert v_rel == -1.
   assert source == "vision"
-  assert controller._get_filtered_lead_state(3., None, 1.2) == (None, None, "none")
+  assert controller._get_filtered_lead_state(3., None, 1.35) == (None, None, "none")
+
+
+@pytest.mark.parametrize(("flags", "msg_name", "builder"), [
+  (FordFlags.ALT_STEER_ANGLE, "LateralMotionControl",
+   lambda packer, can, angle: fordcan_ext.create_lat_ctl_msg(packer, can, True, 2, 1, 0.0, angle, 0.0, 0.0)),
+  (FordFlags.CANFD, "LateralMotionControl2",
+   lambda packer, can, angle: fordcan_ext.create_lat_ctl2_msg(packer, can, 1, 2, 1, 0.0, angle, 0.0, 0.0, 0)),
+])
+def test_lateral_path_angle_clamp_prevents_can_sign_wrap(monkeypatch, flags, msg_name, builder):
+  ext = LateralAngleExt()
+  ext.CP = SimpleNamespace(carFingerprint=CAR.FORD_EDGE_MK2, flags=flags)
+  ext.sm = {
+    "liveDelay": SimpleNamespace(lateralDelay=0.1),
+  }
+  ext.model = None
+  ext.lp = None
+  ext.ss = None
+  ext.get_current_curvature = lambda cs: 0.0
+  monkeypatch.setattr(ext.human_turn_detector, "update", lambda *args, **kwargs: False)
+
+  cp = SimpleNamespace(carFingerprint=CAR.FORD_EDGE_MK2, flags=flags)
+  can = CanBus(CP=cp)
+  packer = CANPacker(DBC[CAR.FORD_EDGE_MK2][Bus.pt])
+  parser = CANParser(DBC[CAR.FORD_EDGE_MK2][Bus.pt], [(msg_name, 20)], can.main)
+  cc = SimpleNamespace(latActive=True)
+
+  for step, curv in enumerate([0.10, -0.10], start=1):
+    ext.path_angle_last = PATH_ANGLE_LIMIT if curv > 0 else -PATH_ANGLE_LIMIT
+    ext.stall_blip_frames_left = 0
+    ext.press_timer_s = 0.0
+    cs = SimpleNamespace(out=SimpleNamespace(vEgo=10.0, steeringPressed=False, leftBlinker=False, rightBlinker=False,
+                                           steeringAngleDeg=0.0, steeringTorque=0.0, yawRate=0.0, vEgoRaw=10.0))
+    res = ext.update_angle_strategy(cc, cs, SimpleNamespace(curvature=curv), cp)
+    assert -PATH_ANGLE_LIMIT <= res.path_angle <= PATH_ANGLE_LIMIT
+    msg = builder(packer, can, -res.path_angle)
+    parser.update([step * 50_000_000, [msg]])
+    decoded = parser.vl[msg_name]["LatCtlPath_An_Actl"]
+    assert -PATH_ANGLE_LIMIT - 1e-3 <= decoded <= PATH_ANGLE_LIMIT + 1e-3
+    assert decoded * (-res.path_angle) >= 0.0

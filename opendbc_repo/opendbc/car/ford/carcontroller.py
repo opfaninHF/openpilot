@@ -56,32 +56,61 @@ _ZIGZAG_WAIT_DECEL = 0
 _ZIGZAG_WAIT_ACCEL = 1
 _ZIGZAG_IN_ACCEL = 2
 PARAMS_UPDATE_FRAMES = 100  # ~1s at 100Hz
-LEAD_MAX_AGE_S = 0.15  # three periods of the 20 Hz radarState and modelV2 streams
+RADAR_LEAD_MAX_AGE_S = 0.20  # 20 Hz 雷达前车最大允许延迟
+VISION_LEAD_MAX_AGE_S = 0.30  # 20 Hz 视觉前车最大允许延迟（兼容 C3 自定义模型轻微帧抖动）
+LEAD_CLOCK_SKEW_S = 0.05  # 允许 card.py 取 now_nanos 与 sm.update(0) 之间的微秒/毫秒级排序偏差
 HIGHWAY_COAST_ENTER_V = 50.0 * CV.MPH_TO_MS
 HIGHWAY_COAST_EXIT_V = 45.0 * CV.MPH_TO_MS
 HIGHWAY_COAST_MIN_LEAD_V = 40.0 * CV.MPH_TO_MS
+HIGHWAY_COAST_UPHILL_PITCH_RAD = 0.02  # 上坡 (> ~1.15°) 不强限 0.2 m/s² 巡航加速
+HIGHWAY_COAST_CLOSING_ENTER_VREL = -0.15
+HIGHWAY_COAST_CLOSING_EXIT_VREL = -0.03
+HIGHWAY_COAST_CLOSING_GAP_MARGIN_S = 0.15
+HIGHWAY_COAST_PACING_GAP_MARGIN_S = 0.35
+HIGHWAY_COAST_PACING_GAP_MARGIN_M = 8.0
+_PERSONALITY_T_FOLLOW = {
+  0: 0.75, "aggressive": 0.75,
+  1: 1.00, "standard": 1.00,
+  2: 1.25, "steady": 1.25,
+  3: 1.45, "relaxed": 1.45,
+}
 
 
-def _lead_message_fresh(sm, service: str, now: float) -> bool:
+def _lead_message_fresh(sm, service: str, now: float, max_age_s: float = RADAR_LEAD_MAX_AGE_S) -> bool:
   if sm is None or not sm.valid[service]:
     return False
   stamp = sm.logMonoTime[service] * 1e-9
-  return stamp > 0.0 and 0.0 <= now - stamp <= LEAD_MAX_AGE_S
+  return stamp > 0.0 and -LEAD_CLOCK_SKEW_S <= now - stamp <= max_age_s
 
 
-def highway_follow_gas(gas: float, v_ego: float, lead) -> tuple[float, str]:
-  """Apply BP's positive-gas shaping to a valid radar-matched highway lead."""
+def _target_t_follow(ss) -> float:
+  if ss is None:
+    return 1.25
+  p = getattr(ss, "personality", None)
+  key = getattr(p, "raw", p)
+  return _PERSONALITY_T_FOLLOW.get(key, _PERSONALITY_T_FOLLOW.get(str(p), 1.25))
+
+
+def highway_follow_gas(gas: float, v_ego: float, lead, *,
+                       pitch: float = 0.0, target_t_follow: float = 1.25,
+                       was_closing: bool = False) -> tuple[float, str, bool]:
+  """在有效雷达目标且满足坡度/距离/滞回门控时执行高速跟车油门整形。"""
   if gas <= 0.0 or lead is None or not (lead.status and lead.radar):
-    return gas, "off"
-  if not all(math.isfinite(v) for v in (lead.dRel, lead.vRel, lead.vLead)):
-    return gas, "off"
+    return gas, "off", False
+  if not all(math.isfinite(v) for v in (lead.dRel, lead.vRel, lead.vLead, pitch, target_t_follow)):
+    return gas, "off", False
   if lead.dRel <= 0.0 or lead.vLead <= HIGHWAY_COAST_MIN_LEAD_V:
-    return gas, "off"
-  if lead.vRel < -0.1 and lead.dRel < 1.5 * v_ego:
-    return 0.0, "closing"
-  if abs(lead.vRel) <= 0.1 and gas > 0.2:
-    return 0.2, "pacing"
-  return gas, "off"
+    return gas, "off", False
+
+  closing_dist = max(1.0, target_t_follow + HIGHWAY_COAST_CLOSING_GAP_MARGIN_S) * v_ego
+  if (lead.vRel < HIGHWAY_COAST_CLOSING_ENTER_VREL and lead.dRel < closing_dist) or (
+      was_closing and lead.vRel < HIGHWAY_COAST_CLOSING_EXIT_VREL and lead.dRel < closing_dist + 4.0):
+    return 0.0, "closing", True
+
+  pacing_dist = (target_t_follow + HIGHWAY_COAST_PACING_GAP_MARGIN_S) * v_ego + HIGHWAY_COAST_PACING_GAP_MARGIN_M
+  if pitch <= HIGHWAY_COAST_UPHILL_PITCH_RAD and abs(lead.vRel) <= 0.1 and lead.dRel <= pacing_dist and gas > 0.2:
+    return 0.2, "pacing", False
+  return gas, "off", False
 
 
 def update_low_speed_gentle_brake(accel: float, requested_accel: float, previous_accel: float, v_ego: float,
@@ -294,6 +323,7 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
     self._low_speed_zigzag_phase = _ZIGZAG_WAIT_DECEL
     self._low_speed_zigzag_accel_frames = 0
     self._highway_coast_speed_allowed = False
+    self._highway_coast_closing = False
 
   def _update_stock_go_confirm(self, stock_a: float | None, allowed: bool) -> None:
     if allowed and stock_a is not None and stock_a > FUSION_STOCK_PULLAWAY_THRESH:
@@ -310,7 +340,7 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
   def _get_filtered_lead_state(self, v_ego: float, radar_lead, now: float) -> tuple[float | None, float | None, str]:
     """Use radar coordinates for the low-speed braking gates, including vision fallback."""
     try:
-      vision = get_vision_lead(self.sm) if _lead_message_fresh(self.sm, 'modelV2', now) else None
+      vision = get_vision_lead(self.sm) if _lead_message_fresh(self.sm, 'modelV2', now, VISION_LEAD_MAX_AGE_S) else None
       if radar_lead is not None and radar_lead.status and radar_lead.radar:
         filtered = self._radar_filter.update(radar_lead, vision)
         if filtered is not None and filtered.status:
@@ -515,7 +545,7 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
       gas = float(np.clip(gas, CarControllerParams.ACCEL_MIN, positive_accel_max))
 
       now = now_nanos * 1e-9
-      radar_state = self.sm['radarState'] if _lead_message_fresh(self.sm, 'radarState', now) else None
+      radar_state = self.sm['radarState'] if _lead_message_fresh(self.sm, 'radarState', now, RADAR_LEAD_MAX_AGE_S) else None
       radar_lead = radar_state.leadOne if not radar_state_degraded(radar_state) else None
       lead_d, lead_v_rel, lead_source = self._get_filtered_lead_state(CS.out.vEgo, radar_lead, now)
       (self._low_speed_gentle_brake_active, self._low_speed_zigzag_phase,
@@ -549,13 +579,25 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
       if edge:
         if not CC.longActive or CS.out.vEgo < HIGHWAY_COAST_EXIT_V:
           self._highway_coast_speed_allowed = False
+          self._highway_coast_closing = False
         elif CS.out.vEgo > HIGHWAY_COAST_ENTER_V:
           self._highway_coast_speed_allowed = True
-        if self.brake_request or stopping:
+
+        # 仅在真正制动请求、停车保持或陡下坡净负请求时撤销油门，避免受 brake_request(+0.3) 滞回区间死锁油门
+        if stopping or accel < 0.0 or accel_pitch_compensated < 0.0:
           gas = CarControllerParams.INACTIVE_GAS
+          self._highway_coast_closing = False
         elif (self._highway_coast_speed_allowed and not (CS.out.gasPressed or CS.out.brakePressed or
               pulling_away or fcw_alert) and op_accel > 0.0 and requested_accel > 0.0 and accel > 0.0):
-          gas, coast_mode = highway_follow_gas(gas, CS.out.vEgo, radar_lead)
+          pitch = float(CC.orientationNED[1]) if len(CC.orientationNED) == 3 else 0.0
+          gas, coast_mode, self._highway_coast_closing = highway_follow_gas(
+            gas, CS.out.vEgo, radar_lead,
+            pitch=pitch,
+            target_t_follow=_target_t_follow(getattr(self, "ss", None)),
+            was_closing=self._highway_coast_closing,
+          )
+        else:
+          self._highway_coast_closing = False
 
       # With fusion: send real cruise / stock target speed (helps TCM upshift). Else keep legacy max.
       if self._fusion_enabled and CC.longActive:
