@@ -293,8 +293,9 @@ def test_lateral_path_angle_clamp_prevents_can_sign_wrap(monkeypatch, flags, msg
   parser = CANParser(DBC[CAR.FORD_EDGE_MK2][Bus.pt], [(msg_name, 20)], can.main)
   cc = SimpleNamespace(latActive=True)
 
-  for step, curv in enumerate([0.10, -0.10], start=1):
-    ext.path_angle_last = 0.48 if curv > 0 else -0.48
+  for step, curv in enumerate([0.12, -0.12], start=1):
+    ext.path_angle_last = 0.449 if curv > 0 else -0.449
+    ext._desired_curvature_last = curv
     ext.stall_blip_frames_left = 0
     ext.press_timer_s = 0.0
     cs = SimpleNamespace(out=SimpleNamespace(vEgo=5.0, steeringPressed=False, leftBlinker=False, rightBlinker=False,
