@@ -1,20 +1,31 @@
+from types import SimpleNamespace
+
+import pytest
+
+from opendbc.can import CANParser
 from opendbc.car.ford.carcontroller import (
+  FUSION_STOCK_GO_DEBOUNCE_CYCLES,
   LOW_SPEED_GENTLE_BRAKE_JERK,
-  LOW_SPEED_GENTLE_BRAKE_ZIGZAG_ACCEL_MAX_S,
+  LOW_SPEED_GENTLE_BRAKE_ZIGZAG_ACCEL_MAX_FRAMES,
+  CarController,
+  LateralAngleExt,
+  LateralBaseExt,
+  LongCtrlState,
   _ZIGZAG_IN_ACCEL,
   _ZIGZAG_WAIT_ACCEL,
   _ZIGZAG_WAIT_DECEL,
   update_low_speed_gentle_brake,
 )
-from opendbc.car import DT_CTRL
-from opendbc.car.ford.values import CarControllerParams
+from opendbc.car import DT_CTRL, Bus, structs
+from opendbc.car.ford import carcontroller
+from opendbc.car.ford.values import CAR, DBC, CarControllerParams
 
 
 def test_low_speed_decel_accel_decel_under_six_seconds_is_rate_limited():
   active, phase, duration, accel = update_low_speed_gentle_brake(
     accel=-0.2, requested_accel=-0.2, previous_accel=0.0, v_ego=5.0,
     lead_distance=10.0, lead_v_rel=0.0, active=False, zigzag_phase=_ZIGZAG_WAIT_DECEL,
-    accel_duration=0.0, fcw=False, long_active=True, standstill=False,
+    accel_frames=0, fcw=False, long_active=True, standstill=False,
   )
   assert not active
   assert phase == _ZIGZAG_WAIT_ACCEL
@@ -22,21 +33,21 @@ def test_low_speed_decel_accel_decel_under_six_seconds_is_rate_limited():
   active, phase, duration, accel = update_low_speed_gentle_brake(
     accel=0.2, requested_accel=0.2, previous_accel=-0.2, v_ego=3.0,
     lead_distance=10.0, lead_v_rel=0.0, active=active, zigzag_phase=phase,
-    accel_duration=duration, fcw=False, long_active=True, standstill=False,
+    accel_frames=duration, fcw=False, long_active=True, standstill=False,
   )
   assert phase == _ZIGZAG_IN_ACCEL
-  assert duration == DT_CTRL
+  assert duration == 1
 
   active, phase, duration, accel = update_low_speed_gentle_brake(
     accel=0.2, requested_accel=0.2, previous_accel=0.2, v_ego=3.0,
     lead_distance=10.0, lead_v_rel=0.0, active=active, zigzag_phase=phase,
-    accel_duration=duration, fcw=False, long_active=True, standstill=False,
+    accel_frames=duration, fcw=False, long_active=True, standstill=False,
   )
 
   active, phase, duration, accel = update_low_speed_gentle_brake(
     accel=-0.5, requested_accel=-0.5, previous_accel=0.2, v_ego=3.0,
     lead_distance=10.0, lead_v_rel=0.0, active=active, zigzag_phase=phase,
-    accel_duration=duration, fcw=False, long_active=True, standstill=False,
+    accel_frames=duration, fcw=False, long_active=True, standstill=False,
   )
   assert active
   assert accel == 0.2 - LOW_SPEED_GENTLE_BRAKE_JERK * CarControllerParams.ACC_CONTROL_STEP * DT_CTRL
@@ -44,7 +55,7 @@ def test_low_speed_decel_accel_decel_under_six_seconds_is_rate_limited():
   active, phase, duration, accel = update_low_speed_gentle_brake(
     accel=-0.5, requested_accel=-0.5, previous_accel=accel, v_ego=4.3,
     lead_distance=10.0, lead_v_rel=0.0, active=active, zigzag_phase=phase,
-    accel_duration=duration, fcw=False, long_active=True, standstill=False,
+    accel_frames=duration, fcw=False, long_active=True, standstill=False,
   )
   assert active
   assert accel > -0.5
@@ -54,7 +65,7 @@ def test_low_speed_zigzag_does_not_trigger_when_accel_phase_reaches_six_seconds(
   active, phase, duration, accel = update_low_speed_gentle_brake(
     accel=-0.5, requested_accel=-0.5, previous_accel=0.2, v_ego=3.0,
     lead_distance=10.0, lead_v_rel=0.0, active=False, zigzag_phase=_ZIGZAG_IN_ACCEL,
-    accel_duration=LOW_SPEED_GENTLE_BRAKE_ZIGZAG_ACCEL_MAX_S,
+    accel_frames=LOW_SPEED_GENTLE_BRAKE_ZIGZAG_ACCEL_MAX_FRAMES,
     fcw=False, long_active=True, standstill=False,
   )
   assert not active
@@ -66,18 +77,18 @@ def test_low_speed_zigzag_candidate_resets_at_fifteen_kph():
   active, phase, duration, accel = update_low_speed_gentle_brake(
     accel=0.2, requested_accel=0.2, previous_accel=0.2, v_ego=15.0 / 3.6,
     lead_distance=10.0, lead_v_rel=0.0, active=False, zigzag_phase=_ZIGZAG_IN_ACCEL,
-    accel_duration=1.0, fcw=False, long_active=True, standstill=False,
+    accel_frames=50, fcw=False, long_active=True, standstill=False,
   )
   assert not active
   assert phase == _ZIGZAG_WAIT_DECEL
-  assert duration == 0.0
+  assert duration == 0
 
 
 def test_low_speed_gentle_brake_bypasses_at_two_meters():
   active, phase, duration, accel = update_low_speed_gentle_brake(
     accel=-0.5, requested_accel=-0.5, previous_accel=0.2, v_ego=3.0,
     lead_distance=2.0, lead_v_rel=0.0, active=True, zigzag_phase=_ZIGZAG_WAIT_DECEL,
-    accel_duration=0.0, fcw=False, long_active=True, standstill=False,
+    accel_frames=0, fcw=False, long_active=True, standstill=False,
   )
   assert not active
   assert accel == -0.5
@@ -93,7 +104,114 @@ def test_low_speed_gentle_brake_bypasses_for_ttc_fcw_and_hard_braking():
     active, phase, duration, accel = update_low_speed_gentle_brake(
       accel=accel, requested_accel=requested_accel, previous_accel=0.2, v_ego=3.0,
       lead_distance=lead_distance, lead_v_rel=lead_v_rel, active=True, zigzag_phase=_ZIGZAG_WAIT_DECEL,
-      accel_duration=0.0, fcw=fcw, long_active=True, standstill=False,
+      accel_frames=0, fcw=fcw, long_active=True, standstill=False,
     )
     assert not active
     assert accel == requested_accel
+
+
+@pytest.mark.parametrize(("seconds", "limited"), [(5.98, True), (6.0, False), (8.0, False)])
+def test_low_speed_zigzag_uses_accdata_cadence(seconds, limited):
+  active, phase, frames, accel = False, _ZIGZAG_WAIT_ACCEL, 0, 0.2
+  for _ in range(round(seconds / (CarControllerParams.ACC_CONTROL_STEP * DT_CTRL))):
+    active, phase, frames, accel = update_low_speed_gentle_brake(
+      0.2, 0.2, accel, 3.0, 10.0, 0.0, active, phase, frames, False, True, False,
+    )
+  active, _, _, _ = update_low_speed_gentle_brake(
+    -0.5, -0.5, accel, 3.0, 10.0, 0.0, active, phase, frames, False, True, False,
+  )
+  assert active == limited
+
+
+@pytest.fixture
+def edge_acc(monkeypatch):
+  class SubMaster(dict):
+    valid = {"radarState": True, "modelV2": True}
+    logMonoTime = {"radarState": 1_000_000_000, "modelV2": 1_000_000_000}
+
+  radar = structs.RadarData.new_message()
+  lead = SimpleNamespace(status=True, radar=True, dRel=40., vRel=0., vLead=27., yRel=0.,
+                         radarTrackId=1, aLeadK=0., aLeadTau=1.5, modelProb=0.9)
+  sm = SubMaster(radarState=SimpleNamespace(leadOne=lead, radarErrors=radar.errors),
+                 modelV2=SimpleNamespace(leadsV3=[]))
+  monkeypatch.setattr(LateralBaseExt, "__init__", lambda self, *args: setattr(self, "sm", sm))
+  monkeypatch.setattr(LateralBaseExt, "update_sm", lambda self: None)
+  monkeypatch.setattr(LateralAngleExt, "__init__", lambda self, *args: None)
+  monkeypatch.setattr(carcontroller, "Params", lambda: object())
+  cp = SimpleNamespace(carFingerprint=CAR.FORD_EDGE_MK2, openpilotLongitudinalControl=True, safetyConfigs=[None])
+  controller = CarController(DBC[CAR.FORD_EDGE_MK2], cp, None)
+  controller._params = object()
+  controller.lead_distance_bars_last = 0
+  cc = structs.CarControl.new_message(longActive=True)
+  cc.actuators.longControlState = LongCtrlState.pid
+  cs = SimpleNamespace(out=structs.CarState.new_message(vEgo=27.),
+                       acc_tja_status_stock_values={"Tja_D_Stat": 0}, buttons_stock_values={})
+  parser = CANParser(DBC[CAR.FORD_EDGE_MK2][Bus.pt], [("ACCDATA", 50)], controller.CAN.main)
+
+  def run(accel, now=1_000_000_000):
+    controller.frame = 2  # exercise ACCDATA without the unrelated steering/UI frames
+    cc.actuators.accel = accel
+    _, msgs = controller.update(cc.as_reader(), None, cs, now)
+    parser.update([now, msgs])
+    return parser.vl["ACCDATA"]
+
+  return controller, cc, cs, lead, run
+
+
+def test_highway_coast_respects_lead_freshness_and_driver_override(edge_acc):
+  _, _, cs, lead, run = edge_acc
+  assert run(1.4)["AccPrpl_A_Rq"] == pytest.approx(0.2)
+  lead.vRel = -1.
+  assert run(1.4)["AccPrpl_A_Rq"] == pytest.approx(0.)
+  cs.out.gasPressed = True
+  assert run(1.4)["AccPrpl_A_Rq"] == pytest.approx(1.)
+  cs.out.gasPressed = False
+  assert run(1.4, now=1_200_000_000)["AccPrpl_A_Rq"] == pytest.approx(1.)
+  cs.out.vEgo = 19.
+  assert run(1.4)["AccPrpl_A_Rq"] == pytest.approx(1.)
+
+
+def test_no_lead_keeps_braking_and_removes_positive_gas_when_braking(edge_acc):
+  _, cc, cs, lead, run = edge_acc
+  lead.status = False
+  for _ in range(30):
+    braking = run(-1.)
+  assert braking["AccBrkTot_A_Rq"] == pytest.approx(-1., abs=0.003)
+  assert braking["AccBrkDecel_B_Rq"] == 1
+  cs.out.vEgo = 1.
+  cc.orientationNED = [0., -0.10, 0.]
+  hold = run(0.4)
+  assert hold["AccBrkDecel_B_Rq"] == 1
+  assert hold["AccPrpl_A_Rq"] == CarControllerParams.INACTIVE_GAS
+
+
+def test_stock_pullaway_waits_for_planner_stop_release(edge_acc):
+  controller, cc, cs, _, run = edge_acc
+  controller._fusion_enabled = controller._stock_acc_session = True
+  cs.out.vEgo = 0.
+  cs.out.standstill = cs.out.cruiseState.standstill = cs.out.cruiseState.enabled = True
+  cs.out.cruiseState.speed = 20.
+  cs.stock_acc_v_trg = 10.
+  cs.stock_acc_enbl = True
+  cs.stock_acc_prpl_pred = 0.4
+  cc.actuators.longControlState = LongCtrlState.stopping
+  for _ in range(20):
+    held = run(-1.)
+  assert held["AccStopStat_B_Rq"] == 1
+  assert held["AccPrpl_A_Rq"] == CarControllerParams.INACTIVE_GAS
+  cc.cruiseControl.resume = True
+  for _ in range(FUSION_STOCK_GO_DEBOUNCE_CYCLES - 1):
+    assert run(-1.)["AccStopStat_B_Rq"] == 1
+  resumed = run(-1.)
+  assert resumed["AccStopStat_B_Rq"] == 0
+  assert resumed["AccPrpl_A_Rq"] > 0
+
+
+def test_vision_fallback_uses_radar_coordinates(edge_acc):
+  controller, _, _, _, _ = edge_acc
+  controller.sm["modelV2"].leadsV3 = [SimpleNamespace(x=[3.2], v=[2.], a=[0.], prob=0.9)]
+  d_rel, v_rel, source = controller._get_filtered_lead_state(3., None, 1.)
+  assert d_rel == pytest.approx(1.68)
+  assert v_rel == -1.
+  assert source == "vision"
+  assert controller._get_filtered_lead_state(3., None, 1.2) == (None, None, "none")

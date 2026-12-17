@@ -20,6 +20,7 @@ from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
+from openpilot.sunnypilot.selfdrive.controls.lib.stop_hold import StopHold
 from openpilot.sunnypilot.selfdrive.car.edge_traffic import traffic_headway, traffic_weight
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
@@ -85,6 +86,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.prev_accel_clip = [ACCEL_MIN, ACCEL_MAX]
     self.output_a_target = 0.0
     self.output_should_stop = False
+    self._stop_hold = StopHold()
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
@@ -280,7 +282,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       v_cruise = 0.0
 
     ss = sm['selfdriveState']
-    if self.CP.carFingerprint == 'FORD_EDGE_MK2' and self.CP.openpilotLongitudinalControl and not reset_state and ss.trafficMode:
+    edge_long = self.CP.carFingerprint == 'FORD_EDGE_MK2' and self.CP.openpilotLongitudinalControl
+    if edge_long and not reset_state and ss.trafficMode:
       # Ramp in over two seconds; restore the base profile immediately on exit.
       self.traffic_blend = min(traffic_weight(v_ego), self.traffic_blend + self.dt / 2.0)
     else:
@@ -312,15 +315,17 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
-    if self.is_e2e(sm):
+    use_e2e = self.is_e2e(sm)
+    should_stop = output_should_stop_mpc or (use_e2e and output_should_stop_e2e)
+    self.output_should_stop = self._stop_hold.update(should_stop, edge_long and not reset_state, self.dt)
+
+    if use_e2e:
       output_a_target = min(output_a_target_e2e, output_a_target_mpc)
-      self.output_should_stop = output_should_stop_e2e or output_should_stop_mpc
       output_a_target = self._apply_e2e_deadband(output_a_target, v_ego, self.output_should_stop)
       if output_a_target < output_a_target_mpc:
         self.mpc.source = LongitudinalPlanSource.e2e
     else:
       output_a_target = output_a_target_mpc
-      self.output_should_stop = output_should_stop_mpc
 
     for idx in range(2):
       accel_clip[idx] = np.clip(accel_clip[idx], self.prev_accel_clip[idx] - 0.05, self.prev_accel_clip[idx] + 0.05)

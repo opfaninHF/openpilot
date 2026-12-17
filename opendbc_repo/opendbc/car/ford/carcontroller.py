@@ -8,12 +8,14 @@ from opendbc.car.ford import fordcan
 from opendbc.car.ford.values import CarControllerParams, FordFlags, CAR
 from opendbc.car.interfaces import CarControllerBase, V_CRUISE_MAX
 from openpilot.common.params import Params
+from openpilot.common.swaglog import cloudlog
 
 # BluePilot: lateral extension imports (angle-primary lateral control)
 from opendbc.sunnypilot.car.ford.lateral_base_ext import LateralBaseExt
 from opendbc.sunnypilot.car.ford.lateral_angle_ext import LateralAngleExt
 from opendbc.sunnypilot.car.ford import fordcan_ext
-from openpilot.selfdrive.controls.lib.radar_lead_filter import RadarLeadFilter, get_vision_lead
+from openpilot.selfdrive.controls.lib.radar_fallback import radar_state_degraded
+from openpilot.selfdrive.controls.lib.radar_lead_filter import RadarLeadFilter, get_vision_lead, lead_from_vision
 
 LongCtrlState = structs.CarControl.Actuators.LongControlState
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
@@ -48,28 +50,58 @@ LOW_SPEED_GENTLE_BRAKE_JERK = 2.0  # m/s^3
 LOW_SPEED_GENTLE_BRAKE_TTC_S = 3.0
 LOW_SPEED_GENTLE_BRAKE_ZIGZAG_ACCEL_MAX_S = 6.0
 LOW_SPEED_GENTLE_BRAKE_ZIGZAG_ACCEL_THRESHOLD = 0.05
+ACC_CONTROL_DT = CarControllerParams.ACC_CONTROL_STEP * DT_CTRL
+LOW_SPEED_GENTLE_BRAKE_ZIGZAG_ACCEL_MAX_FRAMES = round(LOW_SPEED_GENTLE_BRAKE_ZIGZAG_ACCEL_MAX_S / ACC_CONTROL_DT)
 _ZIGZAG_WAIT_DECEL = 0
 _ZIGZAG_WAIT_ACCEL = 1
 _ZIGZAG_IN_ACCEL = 2
 PARAMS_UPDATE_FRAMES = 100  # ~1s at 100Hz
+LEAD_MAX_AGE_S = 0.15  # three periods of the 20 Hz radarState and modelV2 streams
+HIGHWAY_COAST_ENTER_V = 50.0 * CV.MPH_TO_MS
+HIGHWAY_COAST_EXIT_V = 45.0 * CV.MPH_TO_MS
+HIGHWAY_COAST_MIN_LEAD_V = 40.0 * CV.MPH_TO_MS
+
+
+def _lead_message_fresh(sm, service: str, now: float) -> bool:
+  if sm is None or not sm.valid[service]:
+    return False
+  stamp = sm.logMonoTime[service] * 1e-9
+  return stamp > 0.0 and 0.0 <= now - stamp <= LEAD_MAX_AGE_S
+
+
+def highway_follow_gas(gas: float, v_ego: float, lead) -> tuple[float, str]:
+  """Apply BP's positive-gas shaping to a valid radar-matched highway lead."""
+  if gas <= 0.0 or lead is None or not (lead.status and lead.radar):
+    return gas, "off"
+  if not all(math.isfinite(v) for v in (lead.dRel, lead.vRel, lead.vLead)):
+    return gas, "off"
+  if lead.dRel <= 0.0 or lead.vLead <= HIGHWAY_COAST_MIN_LEAD_V:
+    return gas, "off"
+  if lead.vRel < -0.1 and lead.dRel < 1.5 * v_ego:
+    return 0.0, "closing"
+  if abs(lead.vRel) <= 0.1 and gas > 0.2:
+    return 0.2, "pacing"
+  return gas, "off"
 
 
 def update_low_speed_gentle_brake(accel: float, requested_accel: float, previous_accel: float, v_ego: float,
                                   lead_distance: float | None, lead_v_rel: float | None,
-                                  active: bool, zigzag_phase: int, accel_duration: float,
+                                  active: bool, zigzag_phase: int, accel_frames: int,
                                   fcw: bool, long_active: bool,
-                                  standstill: bool) -> tuple[bool, int, float, float]:
+                                  standstill: bool) -> tuple[bool, int, int, float]:
   """Detect low-speed decel-accel-decel cycles and soften the final braking phase."""
-  closing_speed = max(0.0, -(lead_v_rel or 0.0))
+  if lead_distance is None or lead_v_rel is None or not (math.isfinite(lead_distance) and math.isfinite(lead_v_rel)):
+    return False, _ZIGZAG_WAIT_DECEL, 0, accel
+  closing_speed = max(0.0, -lead_v_rel)
   ttc = lead_distance / closing_speed if lead_distance is not None and closing_speed > 0.0 else float('inf')
   urgent = (
-    not long_active or standstill or lead_distance is None or
+    not long_active or standstill or
     lead_distance <= LOW_SPEED_GENTLE_BRAKE_DIST_M or
     ttc <= LOW_SPEED_GENTLE_BRAKE_TTC_S or fcw or
     requested_accel <= LOW_SPEED_GENTLE_BRAKE_EMERGENCY_ACCEL
   )
   if urgent:
-    return False, _ZIGZAG_WAIT_DECEL, 0.0, accel
+    return False, _ZIGZAG_WAIT_DECEL, 0, accel
 
   if not active:
     if zigzag_phase == _ZIGZAG_WAIT_DECEL:
@@ -79,37 +111,37 @@ def update_low_speed_gentle_brake(accel: float, requested_accel: float, previous
       if requested_accel > LOW_SPEED_GENTLE_BRAKE_ZIGZAG_ACCEL_THRESHOLD:
         if v_ego < LOW_SPEED_GENTLE_BRAKE_V_MS:
           zigzag_phase = _ZIGZAG_IN_ACCEL
-          accel_duration = DT_CTRL
+          accel_frames = 1
         else:
           zigzag_phase = _ZIGZAG_WAIT_DECEL
     elif zigzag_phase == _ZIGZAG_IN_ACCEL:
       if requested_accel < -LOW_SPEED_GENTLE_BRAKE_ZIGZAG_ACCEL_THRESHOLD:
-        if accel_duration < LOW_SPEED_GENTLE_BRAKE_ZIGZAG_ACCEL_MAX_S:
+        if accel_frames < LOW_SPEED_GENTLE_BRAKE_ZIGZAG_ACCEL_MAX_FRAMES:
           active = True
           zigzag_phase = _ZIGZAG_WAIT_DECEL
         else:
           zigzag_phase = _ZIGZAG_WAIT_ACCEL
-        accel_duration = 0.0
+        accel_frames = 0
       elif requested_accel > LOW_SPEED_GENTLE_BRAKE_ZIGZAG_ACCEL_THRESHOLD:
         if v_ego >= LOW_SPEED_GENTLE_BRAKE_V_MS:
           zigzag_phase = _ZIGZAG_WAIT_DECEL
-          accel_duration = 0.0
+          accel_frames = 0
         else:
-          accel_duration += DT_CTRL
-          if accel_duration >= LOW_SPEED_GENTLE_BRAKE_ZIGZAG_ACCEL_MAX_S:
+          accel_frames += 1
+          if accel_frames >= LOW_SPEED_GENTLE_BRAKE_ZIGZAG_ACCEL_MAX_FRAMES:
             zigzag_phase = _ZIGZAG_WAIT_DECEL
-            accel_duration = 0.0
+            accel_frames = 0
       else:
         zigzag_phase = _ZIGZAG_WAIT_DECEL
-        accel_duration = 0.0
+        accel_frames = 0
 
   if active:
     target_accel = accel
-    max_decel_step = LOW_SPEED_GENTLE_BRAKE_JERK * CarControllerParams.ACC_CONTROL_STEP * DT_CTRL
+    max_decel_step = LOW_SPEED_GENTLE_BRAKE_JERK * ACC_CONTROL_DT
     accel = max(accel, previous_accel - max_decel_step)
     if accel == target_accel:
       active = False
-  return active, zigzag_phase, accel_duration, accel
+  return active, zigzag_phase, accel_frames, accel
 
 
 def _stock_lead_moving(CS, cruise_kph: float) -> bool:
@@ -258,12 +290,10 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
     self._stock_go_confirm = 0
     # 低速防急刹：与 MPC 前车参数注入同源的雷达点云处理（视觉车道收敛+滤波）
     self._radar_filter = RadarLeadFilter()
-    self._filtered_lead_frame = -1
-    self._filtered_lead_d = None
-    self._filtered_lead_v_rel = None
     self._low_speed_gentle_brake_active = False
     self._low_speed_zigzag_phase = _ZIGZAG_WAIT_DECEL
-    self._low_speed_zigzag_accel_duration = 0.0
+    self._low_speed_zigzag_accel_frames = 0
+    self._highway_coast_speed_allowed = False
 
   def _update_stock_go_confirm(self, stock_a: float | None, allowed: bool) -> None:
     if allowed and stock_a is not None and stock_a > FUSION_STOCK_PULLAWAY_THRESH:
@@ -277,36 +307,22 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
       self._stock_go_confirm >= FUSION_STOCK_GO_DEBOUNCE_CYCLES
     )
 
-  def _get_filtered_lead_state(self, v_ego: float) -> tuple[float | None, float | None]:
-    """前车距离与相对速度（每帧缓存）：滤波雷达优先，无效时视觉兜底。
-
-    RadarLeadFilter 是 EMA 状态机，每帧只能推进一次；按 self.frame 缓存结果，
-    避免同帧多次调用重复推进滤波状态。无有效前车返回 None。
-    """
-    if self._filtered_lead_frame == self.frame:
-      return self._filtered_lead_d, self._filtered_lead_v_rel
-    self._filtered_lead_frame = self.frame
-    self._filtered_lead_d = None
-    self._filtered_lead_v_rel = None
+  def _get_filtered_lead_state(self, v_ego: float, radar_lead, now: float) -> tuple[float | None, float | None, str]:
+    """Use radar coordinates for the low-speed braking gates, including vision fallback."""
     try:
-      sm = getattr(self, 'sm', None)
-      if sm is not None:
-        if sm.valid.get('radarState', False):
-          lead = sm['radarState'].leadOne
-          if lead is not None and getattr(lead, 'status', 0) == 1 and getattr(lead, 'radar', True):
-            filt = self._radar_filter.update(lead, get_vision_lead(sm))
-            if filt is not None and filt.status:
-              self._filtered_lead_d = filt.dRel
-              self._filtered_lead_v_rel = filt.vRel
-        if self._filtered_lead_d is None:
-          vlead = get_vision_lead(sm)
-          if vlead is not None:
-            self._filtered_lead_d = float(vlead.x[0])
-            self._filtered_lead_v_rel = float(vlead.v[0]) - v_ego
+      vision = get_vision_lead(self.sm) if _lead_message_fresh(self.sm, 'modelV2', now) else None
+      if radar_lead is not None and radar_lead.status and radar_lead.radar:
+        filtered = self._radar_filter.update(radar_lead, vision)
+        if filtered is not None and filtered.status:
+          d_rel = min(float(radar_lead.dRel), filtered.dRel)
+          if math.isfinite(d_rel) and math.isfinite(filtered.vRel):
+            return d_rel, filtered.vRel, "radar"
+      if vision is not None and math.isfinite(vision.x[0]) and math.isfinite(vision.v[0]):
+        lead = lead_from_vision(vision, v_ego)
+        return lead.dRel, lead.vRel, "vision"
     except Exception:
-      self._filtered_lead_d = None
-      self._filtered_lead_v_rel = None
-    return self._filtered_lead_d, self._filtered_lead_v_rel
+      pass
+    return None, None, "none"
 
   def _update_fusion_params(self):
     if (self.frame % PARAMS_UPDATE_FRAMES) != 0 and self._params is not None:
@@ -332,6 +348,7 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
 
     actuators = CC.actuators
     hud_control = CC.hudControl
+    edge = self.CP.carFingerprint == CAR.FORD_EDGE_MK2
 
     main_on = CS.out.cruiseState.available
     steer_alert = hud_control.visualAlert in (VisualAlert.steerRequired, VisualAlert.ldw)
@@ -353,6 +370,7 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
     op_accel = float(actuators.accel)
     pullaway_ctx = (
       self._fusion_enabled and self._fusion_stop_go and
+      (not edge or long_state != LongCtrlState.stopping or CC.cruiseControl.resume) and
       _stock_pullaway_context(CC, CS, long_state, op_accel)
     )
     stock_a_fusion = get_stock_acc_accel(
@@ -491,17 +509,20 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
           # Keep gas/brake channels aligned so creep-skip cannot leave gas>0 with brake_request
           gas = accel
 
-      positive_accel_max = (EDGE_GENTLE_ACCEL_MAX if self.CP.carFingerprint == CAR.FORD_EDGE_MK2 and
+      positive_accel_max = (EDGE_GENTLE_ACCEL_MAX if edge and
                             self._edge_gentle_accel_enabled else CarControllerParams.ACCEL_MAX)
       accel = float(np.clip(accel, CarControllerParams.ACCEL_MIN, positive_accel_max))
       gas = float(np.clip(gas, CarControllerParams.ACCEL_MIN, positive_accel_max))
 
-      lead_d, lead_v_rel = self._get_filtered_lead_state(CS.out.vEgo)
+      now = now_nanos * 1e-9
+      radar_state = self.sm['radarState'] if _lead_message_fresh(self.sm, 'radarState', now) else None
+      radar_lead = radar_state.leadOne if not radar_state_degraded(radar_state) else None
+      lead_d, lead_v_rel, lead_source = self._get_filtered_lead_state(CS.out.vEgo, radar_lead, now)
       (self._low_speed_gentle_brake_active, self._low_speed_zigzag_phase,
-       self._low_speed_zigzag_accel_duration, accel) = update_low_speed_gentle_brake(
+       self._low_speed_zigzag_accel_frames, accel) = update_low_speed_gentle_brake(
         accel, requested_accel, self.accel, CS.out.vEgo, lead_d, lead_v_rel,
         self._low_speed_gentle_brake_active, self._low_speed_zigzag_phase,
-        self._low_speed_zigzag_accel_duration, fcw_alert, CC.longActive, CS.out.standstill,
+        self._low_speed_zigzag_accel_frames, fcw_alert, CC.longActive, CS.out.standstill,
       )
 
       # Both gas and accel are in m/s^2, accel is used solely for braking
@@ -524,6 +545,18 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
       if pulling_away:
         stopping = False
 
+      coast_mode = "off"
+      if edge:
+        if not CC.longActive or CS.out.vEgo < HIGHWAY_COAST_EXIT_V:
+          self._highway_coast_speed_allowed = False
+        elif CS.out.vEgo > HIGHWAY_COAST_ENTER_V:
+          self._highway_coast_speed_allowed = True
+        if self.brake_request or stopping:
+          gas = CarControllerParams.INACTIVE_GAS
+        elif (self._highway_coast_speed_allowed and not (CS.out.gasPressed or CS.out.brakePressed or
+              pulling_away or fcw_alert) and op_accel > 0.0 and requested_accel > 0.0 and accel > 0.0):
+          gas, coast_mode = highway_follow_gas(gas, CS.out.vEgo, radar_lead)
+
       # With fusion: send real cruise / stock target speed (helps TCM upshift). Else keep legacy max.
       if self._fusion_enabled and CC.longActive:
         v_cruise_kph = float(CS.out.cruiseState.speed) * CV.MS_TO_KPH
@@ -536,6 +569,15 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
 
       can_sends.append(fordcan.create_acc_msg(self.packer, self.CAN, CC.longActive, gas, accel, stopping,
                                               self.brake_request, v_ego_kph=v_trg_kph))
+
+      if edge and CC.longActive and self.frame % PARAMS_UPDATE_FRAMES == 0:
+        cloudlog.event("edge_longitudinal", speed=CS.out.vEgo, op_accel=op_accel, requested_accel=requested_accel,
+                       accel=accel, gas=gas, brake=self.brake_request, stopping=stopping, fcw=fcw_alert,
+                       fusion=fusion_mode, stock_accel=stock_a, target_speed_kph=v_trg_kph,
+                       lead_source=lead_source, lead_distance=lead_d, lead_v_rel=lead_v_rel,
+                       gentle_accel=self._edge_gentle_accel_enabled, coast=coast_mode,
+                       gentle_brake=self._low_speed_gentle_brake_active,
+                       zigzag_phase=self._low_speed_zigzag_phase, zigzag_accel_frames=self._low_speed_zigzag_accel_frames)
 
       self.accel = accel
       self.gas = gas
