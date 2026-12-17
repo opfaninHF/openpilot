@@ -283,6 +283,8 @@ def test_lateral_path_angle_clamp_prevents_can_sign_wrap(monkeypatch, flags, msg
   ext.model = None
   ext.lp = None
   ext.ss = None
+  ext.lane_change_factor_bp = [4.4, 40.23]
+  ext.lane_change_factor_low = 0.95
   ext.get_current_curvature = lambda cs: 0.0
   monkeypatch.setattr(ext.human_turn_detector, "update", lambda *args, **kwargs: False)
 
