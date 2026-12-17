@@ -275,7 +275,8 @@ def test_vision_fallback_uses_radar_coordinates(edge_acc):
 ])
 def test_lateral_path_angle_clamp_prevents_can_sign_wrap(monkeypatch, flags, msg_name, builder):
   ext = LateralAngleExt()
-  ext.CP = SimpleNamespace(carFingerprint=CAR.FORD_EDGE_MK2, flags=flags)
+  cp = SimpleNamespace(carFingerprint=CAR.FORD_EDGE_MK2, flags=flags, safetyConfigs=[None])
+  ext.CP = cp
   ext.sm = {
     "liveDelay": SimpleNamespace(lateralDelay=0.1),
   }
@@ -285,22 +286,21 @@ def test_lateral_path_angle_clamp_prevents_can_sign_wrap(monkeypatch, flags, msg
   ext.get_current_curvature = lambda cs: 0.0
   monkeypatch.setattr(ext.human_turn_detector, "update", lambda *args, **kwargs: False)
 
-  cp = SimpleNamespace(carFingerprint=CAR.FORD_EDGE_MK2, flags=flags)
   can = CanBus(CP=cp)
   packer = CANPacker(DBC[CAR.FORD_EDGE_MK2][Bus.pt])
   parser = CANParser(DBC[CAR.FORD_EDGE_MK2][Bus.pt], [(msg_name, 20)], can.main)
   cc = SimpleNamespace(latActive=True)
 
   for step, curv in enumerate([0.10, -0.10], start=1):
-    ext.path_angle_last = PATH_ANGLE_LIMIT if curv > 0 else -PATH_ANGLE_LIMIT
+    ext.path_angle_last = 0.48 if curv > 0 else -0.48
     ext.stall_blip_frames_left = 0
     ext.press_timer_s = 0.0
-    cs = SimpleNamespace(out=SimpleNamespace(vEgo=10.0, steeringPressed=False, leftBlinker=False, rightBlinker=False,
-                                           steeringAngleDeg=0.0, steeringTorque=0.0, yawRate=0.0, vEgoRaw=10.0))
+    cs = SimpleNamespace(out=SimpleNamespace(vEgo=5.0, steeringPressed=False, leftBlinker=False, rightBlinker=False,
+                                           steeringAngleDeg=0.0, steeringTorque=0.0, yawRate=0.0, vEgoRaw=5.0))
     res = ext.update_angle_strategy(cc, cs, SimpleNamespace(curvature=curv), cp)
-    assert -PATH_ANGLE_LIMIT <= res.path_angle <= PATH_ANGLE_LIMIT
+    assert abs(res.path_angle) == pytest.approx(PATH_ANGLE_LIMIT)
     msg = builder(packer, can, -res.path_angle)
     parser.update([step * 50_000_000, [msg]])
     decoded = parser.vl[msg_name]["LatCtlPath_An_Actl"]
     assert -PATH_ANGLE_LIMIT - 1e-3 <= decoded <= PATH_ANGLE_LIMIT + 1e-3
-    assert decoded * (-res.path_angle) >= 0.0
+    assert decoded * (-res.path_angle) > 0.0
