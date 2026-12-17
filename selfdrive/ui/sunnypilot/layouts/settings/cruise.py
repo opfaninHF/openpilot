@@ -62,6 +62,11 @@ class CruiseLayout(Widget):
       description=tr("Limit C3 acceleration requests to 1.0 m/s². Turn off to use the original acceleration limits. This does not limit engine RPM."),
       param="FordEdgeGentleAcceleration")
 
+    self.ford_stock_acc_fusion_toggle = toggle_item_sp(
+      title=tr("Ford Stock ACC Fusion"),
+      description=tr("Fuse stock ACC with openpilot longitudinal: stock needs ~20 mph to first enable, then can follow down to a stop; within ~2s after stop, follow stock auto-resume (and send resume); after that OP vision pulls away if stock will not. OP also handles SCC / earlier braking. Requires openpilot longitudinal."),
+      param="FordStockAccFusion")
+
     self.adj_truck_toggle = toggle_item_sp(
       title=tr("Avoid Large Vehicles in Adjacent Lanes"),
       description=tr("Detect large vehicles (trucks, buses) in the adjacent lane and shift the car gently "
@@ -116,6 +121,7 @@ class CruiseLayout(Widget):
       self.dec_toggle,
       self.bp_downhill_comp_toggle,
       self.edge_gentle_accel_toggle,
+      self.ford_stock_acc_fusion_toggle,
       self.adj_truck_toggle,
       self.scc_v_toggle,
       self.scc_m_toggle,
@@ -207,6 +213,8 @@ class CruiseLayout(Widget):
       is_edge = is_ford and ui_state.CP.carFingerprint == "FORD_EDGE_MK2"
       self.edge_gentle_accel_toggle.set_visible(is_edge)
       self.edge_gentle_accel_toggle.action_item.set_enabled(is_edge and has_long and ui_state.is_offroad())
+      self.ford_stock_acc_fusion_toggle.set_visible(is_ford)
+      self.ford_stock_acc_fusion_toggle.action_item.set_enabled(is_ford and has_long and ui_state.is_offroad())
       self.adj_truck_toggle.set_visible(is_ford)
 
       if has_long or has_icbm:
@@ -228,6 +236,8 @@ class CruiseLayout(Widget):
       self.icbm_toggle.set_description(tr(ONROAD_ONLY_DESCRIPTION))
       self.bp_downhill_comp_toggle.set_visible(False)
       self.edge_gentle_accel_toggle.set_visible(False)
+      self.ford_stock_acc_fusion_toggle.set_visible(False)
+      self.ford_stock_acc_fusion_toggle.action_item.set_enabled(False)
       self.bp_downhill_comp_toggle.action_item.set_enabled(False)
       self.adj_truck_toggle.set_visible(False)
       self.adj_truck_toggle.action_item.set_enabled(False)
