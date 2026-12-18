@@ -212,9 +212,9 @@ class CruiseLayout(Widget):
       self.bp_downhill_comp_toggle.set_visible(is_ford)
       is_edge = is_ford and ui_state.CP.carFingerprint == "FORD_EDGE_MK2"
       self.edge_gentle_accel_toggle.set_visible(is_edge)
-      self.edge_gentle_accel_toggle.action_item.set_enabled(is_edge and has_long and ui_state.is_offroad())
+      self.edge_gentle_accel_toggle.action_item.set_enabled(is_edge and has_long)
       self.ford_stock_acc_fusion_toggle.set_visible(is_ford)
-      self.ford_stock_acc_fusion_toggle.action_item.set_enabled(is_ford and has_long and ui_state.is_offroad())
+      self.ford_stock_acc_fusion_toggle.action_item.set_enabled(is_ford and has_long)
       self.adj_truck_toggle.set_visible(is_ford)
 
       if has_long or has_icbm:
