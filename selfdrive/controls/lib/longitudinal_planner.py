@@ -320,7 +320,9 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       self.traffic_blend = 0.0
     t_follow = get_T_FOLLOW(ss.personality)
     if self.traffic_blend:
-      t_follow += self.traffic_blend * (traffic_headway(v_ego) - t_follow)
+      # 只收紧不拉长：无论基础档位为何（包括 0.75s 激进档），开启交通模式绝不反向增加跟车时距
+      target_t_follow = min(t_follow, traffic_headway(v_ego))
+      t_follow += self.traffic_blend * (target_t_follow - t_follow)
     self.mpc.set_weights(prev_accel_constraint, personality=ss.personality, traffic_blend=self.traffic_blend)
     self.mpc.set_cur_state(self.v_desired_filter.x, self.a_desired)
     self.mpc.update(self._mpc_radar_state(sm), v_cruise, personality=ss.personality, t_follow=t_follow)

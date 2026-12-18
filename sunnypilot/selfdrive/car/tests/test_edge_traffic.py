@@ -111,14 +111,16 @@ class TestEdgeTraffic:
     assert not self.mode.enabled
 
   def test_profile(self):
-    assert traffic_headway(0) == 0.8
-    assert traffic_headway(20 / 3.6) == pytest.approx(0.9)
-    for kph, expected in ((0, 1), (30, 1), (40, 0.5), (50, 0), (100, 0)):
+    assert traffic_headway(0) == pytest.approx(0.55)
+    assert traffic_headway(30 / 3.6) == pytest.approx(0.75)
+    assert traffic_headway(90 / 3.6) == pytest.approx(1.15)
+    for kph, expected in ((0, 1.0), (30, 1.0), (50, 1.0), (62.5, 0.5), (75, 0.0), (100, 0.0)):
       assert traffic_weight(kph / 3.6) == pytest.approx(expected)
-    for base in (0.8, 1.1, 1.4, 1.7):
+    for base in (0.75, 1.00, 1.25, 1.45):
       for kph in range(150):
         v = kph / 3.6
-        gap = base + traffic_weight(v) * (traffic_headway(v) - base)
-        assert 0.8 <= gap <= 1.7
-        if kph >= 50:
+        target = min(base, traffic_headway(v))
+        gap = base + traffic_weight(v) * (target - base)
+        assert 0.55 <= gap <= base
+        if kph >= 75:
           assert gap == base

@@ -253,6 +253,32 @@ def test_low_speed_creep_and_mild_decel_keep_continuous_gas(edge_acc):
   assert strong_decel["AccPrpl_A_Rq"] == CarControllerParams.INACTIVE_GAS
 
 
+def test_traffic_mode_low_speed_gentle_accel_and_off_invariance(edge_acc):
+  controller, cc, cs, lead, run = edge_acc
+  lead.status = False
+  cc.orientationNED = [0., 0., 0.]
+  controller._edge_gentle_accel_enabled = True
+
+  # 未开启交通模式时，温和加速保持 1.0 m/s² 完全不变
+  controller.ss = SimpleNamespace(trafficMode=False)
+  cs.out.vEgo = 3.0
+  assert run(1.6)["AccPrpl_A_Rq"] == pytest.approx(1.0, abs=0.02)
+
+  # 开启交通模式时，<=30 km/h 放宽至 1.35，30~40 km/h 平滑过渡，>=40 km/h 恢复 1.0
+  controller.ss = SimpleNamespace(trafficMode=True)
+  cs.out.vEgo = 3.0
+  assert run(1.6)["AccPrpl_A_Rq"] == pytest.approx(1.35, abs=0.02)
+  cs.out.vEgo = 35.0 / 3.6
+  assert run(1.6)["AccPrpl_A_Rq"] == pytest.approx(1.175, abs=0.02)
+  cs.out.vEgo = 45.0 / 3.6
+  assert run(1.6)["AccPrpl_A_Rq"] == pytest.approx(1.0, abs=0.02)
+
+  # 关闭温和加速时不受影响
+  controller._edge_gentle_accel_enabled = False
+  cs.out.vEgo = 3.0
+  assert run(1.6)["AccPrpl_A_Rq"] == pytest.approx(1.6, abs=0.02)
+
+
 def test_stock_pullaway_waits_for_planner_stop_release(edge_acc):
   controller, cc, cs, _, run = edge_acc
   controller._fusion_enabled = controller._stock_acc_session = True

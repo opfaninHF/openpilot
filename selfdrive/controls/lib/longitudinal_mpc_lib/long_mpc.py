@@ -381,11 +381,13 @@ class LongitudinalMpc:
 
   def set_weights(self, prev_accel_constraint=True, personality=log.LongitudinalPersonality.standard, *, traffic_blend=0.0):
     jerk_factor = get_jerk_factor(personality)
-    # FP1 default change and jerk weights are both 50%; don't relax the danger zone.
-    jerk_factor += traffic_blend * (0.50 - jerk_factor)
+    # 交通模式下将加减速/跟速阻尼压到 0.35（快于激进档 0.50），安全区惩罚保守收至 0.80；
+    # 未开启交通模式时 traffic_blend == 0.0，所有权重 100% 保持原值。
+    jerk_factor += traffic_blend * (0.35 - jerk_factor)
+    danger_factor = 1.0 + traffic_blend * (0.80 - 1.0)
     a_change_cost = A_CHANGE_COST if prev_accel_constraint else 0
     cost_weights = [X_EGO_OBSTACLE_COST, X_EGO_COST, V_EGO_COST, A_EGO_COST, jerk_factor * a_change_cost, jerk_factor * J_EGO_COST]
-    constraint_cost_weights = [LIMIT_COST, LIMIT_COST, LIMIT_COST, DANGER_ZONE_COST]
+    constraint_cost_weights = [LIMIT_COST, LIMIT_COST, LIMIT_COST, danger_factor * DANGER_ZONE_COST]
     self.set_cost_weights(cost_weights, constraint_cost_weights)
 
   def set_cur_state(self, v, a):

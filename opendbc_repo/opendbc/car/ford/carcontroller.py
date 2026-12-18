@@ -25,6 +25,10 @@ FUSION_ACCEL_SOFT_MAX = 1.2
 # Driver preference for this Edge: cap positive C3 acceleration after stock/OP fusion.
 # This is an acceleration-request cap, not an engine RPM limit.
 EDGE_GENTLE_ACCEL_MAX = 1.0  # m/s^2
+# 交通模式低速起步协同：仅开启交通模式且车速 <40 km/h 时温和放宽起步上限，防止留大空档被加塞
+EDGE_TRAFFIC_GENTLE_ACCEL_MAX = 1.35  # m/s^2
+EDGE_TRAFFIC_GENTLE_FULL_V = 30.0 * CV.KPH_TO_MS
+EDGE_TRAFFIC_GENTLE_EXIT_V = 40.0 * CV.KPH_TO_MS
 # Ford stock ACC typically cannot *initially* set/enable below ~20 mph
 FUSION_STOCK_MIN_V = 20.0 * CV.MPH_TO_MS  # ~8.94 m/s
 # Above this speed, ignore stock braking — OP owns decel (stock false brakes off-highway)
@@ -539,8 +543,18 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
           # Keep gas/brake channels aligned so creep-skip cannot leave gas>0 with brake_request
           gas = accel
 
-      positive_accel_max = (EDGE_GENTLE_ACCEL_MAX if edge and
-                            self._edge_gentle_accel_enabled else CarControllerParams.ACCEL_MAX)
+      traffic_active = bool(getattr(getattr(self, "ss", None), "trafficMode", False))
+      if edge and self._edge_gentle_accel_enabled:
+        if traffic_active and CS.out.vEgo < EDGE_TRAFFIC_GENTLE_EXIT_V:
+          positive_accel_max = float(np.interp(
+            CS.out.vEgo,
+            [EDGE_TRAFFIC_GENTLE_FULL_V, EDGE_TRAFFIC_GENTLE_EXIT_V],
+            [EDGE_TRAFFIC_GENTLE_ACCEL_MAX, EDGE_GENTLE_ACCEL_MAX],
+          ))
+        else:
+          positive_accel_max = EDGE_GENTLE_ACCEL_MAX
+      else:
+        positive_accel_max = CarControllerParams.ACCEL_MAX
       accel = float(np.clip(accel, CarControllerParams.ACCEL_MIN, positive_accel_max))
       gas = float(np.clip(gas, CarControllerParams.ACCEL_MIN, positive_accel_max))
 
@@ -618,7 +632,7 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
                        accel=accel, gas=gas, brake=self.brake_request, stopping=stopping, fcw=fcw_alert,
                        fusion=fusion_mode, stock_accel=stock_a, target_speed_kph=v_trg_kph,
                        lead_source=lead_source, lead_distance=lead_d, lead_v_rel=lead_v_rel,
-                       gentle_accel=self._edge_gentle_accel_enabled, coast=coast_mode,
+                       gentle_accel=self._edge_gentle_accel_enabled, traffic=traffic_active, coast=coast_mode,
                        gentle_brake=self._low_speed_gentle_brake_active,
                        zigzag_phase=self._low_speed_zigzag_phase, zigzag_accel_frames=self._low_speed_zigzag_accel_frames)
 

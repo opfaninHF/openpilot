@@ -6,13 +6,13 @@ MAX_PRESS_NS = 5_000_000_000
 
 
 def traffic_weight(v_ego: float) -> float:
-  """Keep the selected base profile outside stop-and-go speeds."""
-  return max(0.0, min(1.0, (50.0 - v_ego * 3.6) / 20.0))
+  """<=50 km/h 满额生效，50~75 km/h 平滑淡出，>=75 km/h 退回基础档位（与高速滑行 >80.5 km/h 零冲突）。"""
+  return max(0.0, min(1.0, (75.0 - v_ego * 3.6) / 25.0))
 
 
 def traffic_headway(v_ego: float) -> float:
-  # FrogPilot1's speed interpolation, anchored at the Edge's shortest existing gap, not 0.5 s.
-  return 0.80 + (1.25 - 0.80) * max(0.0, min(1.0, v_ego / 25.0))
+  """参考 FrogPilot1 的 [0, 25 m/s] 速度插值并兼顾锐界制动余量：0 km/h 0.55s -> 90 km/h 1.15s。"""
+  return 0.55 + (1.15 - 0.55) * max(0.0, min(1.0, v_ego / 25.0))
 
 
 class EdgeTrafficMode:
