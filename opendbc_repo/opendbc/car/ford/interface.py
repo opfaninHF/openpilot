@@ -6,7 +6,7 @@ from opendbc.car.ford.carcontroller import CarController
 from opendbc.car.ford.carstate import CarState
 from opendbc.car.ford.fordcan import CanBus
 from opendbc.car.ford.radar_interface import RadarInterface
-from opendbc.car.ford.values import CarControllerParams, DBC, Ecu, FordFlags, RADAR, FordSafetyFlags
+from opendbc.car.ford.values import CAR, CarControllerParams, DBC, Ecu, FordFlags, RADAR, FordSafetyFlags
 from opendbc.car.interfaces import CarInterfaceBase
 from opendbc.sunnypilot.car.ford.interfaces_ext import apply_ford_ext_params, apply_ford_ext_params_sp
 
@@ -100,6 +100,12 @@ class CarInterface(CarInterfaceBase):
 
     ret.autoResumeSng = ret.minEnableSpeed == -1.
     ret.centerToFront = ret.wheelbase * 0.44
+
+    if candidate == CAR.FORD_EDGE_MK2:
+      # 锐界低速蠕行优化：降低停车保持速度阈值（0.50 -> 0.25 m/s，对齐 Toyota/GM），
+      # 避免 1~2 km/h 缓慢蠕行时过早进入 stopping 触发 AccStopStat_B_Rq 抱死急刹
+      ret.vEgoStopping = 0.25
+      ret.vEgoStarting = 0.25
 
     # BluePilot: apply extension params (HEV detection, tuning, alpha long, radar config)
     apply_ford_ext_params(ret, ret, car_fw, fingerprint, alpha_long)

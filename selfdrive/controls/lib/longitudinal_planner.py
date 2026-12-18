@@ -35,6 +35,11 @@ E2E_LIGHT_DECEL_DEADBAND = 0.15  # m/s^2
 E2E_DEADBAND_MIN_SPEED = 5.0     # m/s (~18 km/h)
 E2E_DEADBAND_MIN_LEAD_GAP = 2.0  # s，前车时距小于该值时完全交给 MPC
 
+# 锐界低速蠕行：过滤视觉 e2e.shouldStop 单帧抖动及起步加速期间的误刹停
+E2E_STOP_CONFIRM_S = 0.20        # 20 Hz 下需连续 4 帧确认
+E2E_STOP_MAX_ACCEL = 0.05        # 模型自身仍在请求正向加速时不强行切入 stopping
+E2E_STOP_MAX_A_EGO = 0.30        # 实车正明显起步加速时不强行切入 stopping
+
 # BluePilot: MPC 前车参数源切换速度带（车道收敛+滤波逻辑见 radar_lead_filter）
 RADAR_LEAD_ENTER_V_MS = 60.0 * CV.KPH_TO_MS   # 低于此速度启用雷达点云前车参数
 RADAR_LEAD_EXIT_V_MS = 62.0 * CV.KPH_TO_MS    # 高于此速度退出（迟滞）
@@ -87,6 +92,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.output_a_target = 0.0
     self.output_should_stop = False
     self._stop_hold = StopHold()
+    self._e2e_stop_frames = 0
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
@@ -225,6 +231,30 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self._e2e_deadband_active = False
     return a_target
 
+  def _filter_e2e_should_stop(self, e2e_should_stop: bool, e2e_accel: float,
+                              a_ego: float, standstill: bool, enabled: bool) -> bool:
+    """过滤视觉 e2e.shouldStop 的单帧抖动与起步加速误触发；不影响真实减速制动或停稳保持。"""
+    if not enabled:
+      self._e2e_stop_frames = 0
+      return bool(e2e_should_stop)
+    if not e2e_should_stop:
+      self._e2e_stop_frames = 0
+      return False
+
+    confirm_frames = max(1, round(E2E_STOP_CONFIRM_S / self.dt))
+    # 紧急告警或车辆已处于停稳/停车保持状态时 0 延迟维持停车请求
+    if self.fcw or standstill or self._stop_hold.should_stop:
+      self._e2e_stop_frames = confirm_frames
+      return True
+
+    # 模型本身仍在要求正向加速，或实车正明显起步加速时，禁止视觉单帧强行打入 stopping
+    if e2e_accel > E2E_STOP_MAX_ACCEL or a_ego > E2E_STOP_MAX_A_EGO:
+      self._e2e_stop_frames = 0
+      return False
+
+    self._e2e_stop_frames = min(self._e2e_stop_frames + 1, confirm_frames)
+    return self._e2e_stop_frames >= confirm_frames
+
   def update(self, sm):
     all_checks = getattr(sm, 'all_checks', None)
     self._highway_radar_fallback_active = bool(
@@ -316,7 +346,11 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
     use_e2e = self.is_e2e(sm)
-    should_stop = output_should_stop_mpc or (use_e2e and output_should_stop_e2e)
+    e2e_should_stop = self._filter_e2e_should_stop(
+      output_should_stop_e2e, output_a_target_e2e, sm['carState'].aEgo,
+      sm['carState'].standstill, edge_long and not reset_state and use_e2e,
+    )
+    should_stop = output_should_stop_mpc or (use_e2e and e2e_should_stop)
     self.output_should_stop = self._stop_hold.update(should_stop, edge_long and not reset_state, self.dt)
 
     if use_e2e:
