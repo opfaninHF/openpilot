@@ -51,8 +51,8 @@ class TestFollowingDistance:
 
 @pytest.mark.parametrize(("personality", "expected_t_follow", "expected_jerk_factor"), [
   (log.LongitudinalPersonality.aggressive, 0.75, 0.5),
-  (log.LongitudinalPersonality.standard, 1.00, 0.5),
-  (log.LongitudinalPersonality.steady, 1.25, 0.5),
+  (log.LongitudinalPersonality.standard, 1.00, 1.0),
+  (log.LongitudinalPersonality.steady, 1.25, 1.0),
   (log.LongitudinalPersonality.relaxed, 1.45, 1.0),
 ])
 def test_follow_time_gap_uses_saved_personality(personality, expected_t_follow, expected_jerk_factor):

@@ -235,6 +235,24 @@ def test_no_lead_keeps_braking_and_avoids_hysteresis_gas_lockout(edge_acc):
   assert stopped["AccPrpl_A_Rq"] == CarControllerParams.INACTIVE_GAS
 
 
+def test_low_speed_creep_and_mild_decel_keep_continuous_gas(edge_acc):
+  _, cc, cs, lead, run = edge_acc
+  lead.status = False
+  cc.orientationNED = [0., 0., 0.]
+  for v_ego in (1.0, 1.1):
+    cs.out.vEgo = v_ego
+    for op_a in (0.17, 0.15, 0.02, -0.05, -0.35):
+      msg = run(op_a)
+      assert msg["AccPrpl_A_Rq"] == pytest.approx(op_a, abs=0.02)
+      assert msg["AccPrpl_A_Rq"] > CarControllerParams.INACTIVE_GAS + 1.0
+
+  cs.out.vEgo = 7.0
+  mild_decel = run(-0.30)
+  assert mild_decel["AccPrpl_A_Rq"] == pytest.approx(-0.30, abs=0.02)
+  strong_decel = run(-0.60)
+  assert strong_decel["AccPrpl_A_Rq"] == CarControllerParams.INACTIVE_GAS
+
+
 def test_stock_pullaway_waits_for_planner_stop_release(edge_acc):
   controller, cc, cs, _, run = edge_acc
   controller._fusion_enabled = controller._stock_acc_session = True

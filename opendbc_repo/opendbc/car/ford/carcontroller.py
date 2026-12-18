@@ -583,8 +583,9 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
         elif CS.out.vEgo > HIGHWAY_COAST_ENTER_V:
           self._highway_coast_speed_allowed = True
 
-        # 仅在真正制动请求、停车保持或陡下坡净负请求时撤销油门，避免受 brake_request(+0.3) 滞回区间死锁油门
-        if stopping or accel < 0.0 or accel_pitch_compensated < 0.0:
+        # 保留福特原生 MIN_GAS(-0.5) 以上连续收油/蠕行过渡区，避免低速蠕行补偿把油门一帧切到 -5.0；
+        # 仅在停车保持(stopping)或坡度补偿后的动力需求低于 MIN_GAS 时撤销油门
+        if stopping or (gas + accel_due_to_pitch) < CarControllerParams.MIN_GAS:
           gas = CarControllerParams.INACTIVE_GAS
           self._highway_coast_closing = False
         elif (self._highway_coast_speed_allowed and not (CS.out.gasPressed or CS.out.brakePressed or

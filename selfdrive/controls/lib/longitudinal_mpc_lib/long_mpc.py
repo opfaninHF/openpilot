@@ -71,11 +71,11 @@ CRUISE_MAX_ACCEL = 1.6
 MIN_X_LEAD_FACTOR = 0.5
 
 def get_jerk_factor(personality=log.LongitudinalPersonality.standard):
-  if personality in (log.LongitudinalPersonality.aggressive,
-                     log.LongitudinalPersonality.standard,
-                     log.LongitudinalPersonality.steady):
+  if personality == log.LongitudinalPersonality.aggressive:
     return 0.5
-  elif personality == log.LongitudinalPersonality.relaxed:
+  elif personality in (log.LongitudinalPersonality.standard,
+                       log.LongitudinalPersonality.steady,
+                       log.LongitudinalPersonality.relaxed):
     return 1.0
   else:
     raise NotImplementedError("Longitudinal personality not supported")
