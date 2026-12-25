@@ -36,7 +36,7 @@ def fused_with_warp(cam_w: int, cam_h: int, chestnut: bool):  # load_model's ext
 
 
 def frame_part(warp_path: str, parts: dict, extras: dict) -> dict:
-  if "input_specs" not in extras:  # a legacy model warps in its own parts
+  if "input_specs" not in extras or "light_img" in extras["input_specs"]:  # legacy or light-camera model warps separately
     return {}
   (model, model_blob), (warp, warp_blob) = parts["run"], read_parts(warp_path)[0]["run"]
   states = sorted(name for name in extras["input_specs"] if f"next_{name}" in extras["metadata"]["output_shapes"])

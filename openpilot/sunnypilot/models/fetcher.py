@@ -13,6 +13,18 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot.models.helpers import is_bundle_version_compatible
 from openpilot.cereal import custom
 
+CHRONOS_1_1_REF = "cc2fd49db586d9d01ef97d90a0fb98cbe11f92c2"
+QCOM_LIGHT_WARP_MODELS = {
+  "89881bd50b7501f90ebb5b9626b9b1271ed05b3b",  # Chronos
+  CHRONOS_1_1_REF,
+}
+LIGHT_WARP_ROOT = ("https://media.githubusercontent.com/media/sunnypilot/sunnypilot/"
+                   "e3856e8cbb0421af5b5c9caf366dc28bbcea2177/openpilot/sunnypilot/modeld_v2/models/")
+LIGHT_WARP_SHA256 = {
+  "driving_lightwarp_1344x760_tinygrad.pkl": "580fadf61ded34b4b19f0ba1f5e4b61c0ea489ca34a0952ccf2878593e3f68c4",
+  "driving_lightwarp_1928x1208_tinygrad.pkl": "44700f3533abb3e65232c8aca46b48384a59218545ed6bb505c5d4762204359b",
+}
+
 
 class ModelParser:
   """Handles parsing of model data into cereal objects"""
@@ -55,7 +67,17 @@ class ModelParser:
     model_bundle.index = int(bundle["index"])
     model_bundle.internalName = bundle["short_name"]
     model_bundle.displayName = bundle["display_name"]
-    model_bundle.models = [ModelParser._parse_model(model) for model in bundle.get("models",[])]
+    models = bundle.get("models", [])
+    ref = bundle.get("ref")
+    if ref in QCOM_LIGHT_WARP_MODELS and not bundle.get("is_big") and models:
+      models = models + [
+        {"type": "chunked", "artifact": {
+          "file_name": name,
+          "download_uri": {"url": LIGHT_WARP_ROOT + name, "sha256": sha256},
+        }}
+        for name, sha256 in LIGHT_WARP_SHA256.items()
+      ]
+    model_bundle.models = [ModelParser._parse_model(model) for model in models]
     model_bundle.status = 0
     model_bundle.generation = int(bundle["generation"])
     model_bundle.environment = bundle["environment"]
@@ -112,7 +134,7 @@ class ModelCache:
 
 class ModelFetcher:
   """Handles fetching and caching of model data from remote source"""
-  MODEL_URL = "https://raw.githubusercontent.com/sunnypilot/sunnypilot-models/refs/heads/gh-pages/docs/driving_models_v25.json"
+  MODEL_URL = "https://raw.githubusercontent.com/sunnypilot/sunnypilot-models/refs/heads/gh-pages/docs/driving_models_v27.json"
   MODEL_URL_CHESTNUT = "https://raw.githubusercontent.com/sunnypilot/sunnypilot-models/refs/heads/gh-pages/docs/driving_models_chestnut_v28.json"
 
   # GitHub raw is frequently unreachable from mainland China. Mirror first,
