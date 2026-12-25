@@ -515,7 +515,12 @@ class SelfdriveD:
     # decrement personality on distance button press
     if self.CP.openpilotLongitudinalControl:
       if any(not be.pressed and be.type == ButtonType.gapAdjustCruise for be in CS.buttonEvents):
-        self.personality = (self.personality - 1) % 3
+        if self.CP.carFingerprint == 'FORD_EDGE_MK2':
+          from opendbc.car.ford.edge_tuning import read_edge_follow_gap_level, write_edge_follow_gap_level, edge_gap_level_to_personality
+          new_level = write_edge_follow_gap_level(read_edge_follow_gap_level(force=True) - 1)
+          self.personality = edge_gap_level_to_personality(new_level)
+        else:
+          self.personality = (self.personality - 1) % 3
         self.params.put('LongitudinalPersonality', self.personality)
         self.events.add(EventName.personalityChanged)
 

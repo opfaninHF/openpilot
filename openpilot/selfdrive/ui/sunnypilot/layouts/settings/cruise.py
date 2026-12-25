@@ -5,12 +5,29 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 from enum import IntEnum
+import os
 
+EDGE_GENTLE_ACCEL_PATH = '/data/params/edge_gentle_accel'
+
+def _read_edge_gentle_accel() -> bool:
+  try:
+    with open(EDGE_GENTLE_ACCEL_PATH, 'r', encoding='utf-8') as f:
+      return f.read().strip() != '0'
+  except OSError:
+    return True
+
+def _write_edge_gentle_accel(enabled: bool) -> None:
+  tmp = EDGE_GENTLE_ACCEL_PATH + '.tmp'
+  with open(tmp, 'w', encoding='utf-8') as f:
+    f.write('1' if enabled else '0')
+  os.replace(tmp, EDGE_GENTLE_ACCEL_PATH)
+
+from opendbc.car.ford.edge_tuning import read_edge_follow_gap_level, write_edge_follow_gap_level, edge_gap_level_to_personality
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.cruise_sub_layouts.speed_limit_settings import SpeedLimitSettingsLayout
 from openpilot.selfdrive.ui.layouts.settings.toggles import TogglesLayout
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.multilang import tr, tr_noop
-from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, option_item_sp, simple_button_item_sp, LineSeparatorSP
+from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, multiple_button_item_sp, option_item_sp, simple_button_item_sp, LineSeparatorSP
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 
@@ -65,6 +82,25 @@ class CruiseLayout(Widget):
                              "Eases off in curves and when sunnypilot slows or stops. Never goes past your set speed, and lead-car following still comes first."),
       param="AccelBoostSP")
 
+    self.edge_gentle_accel_toggle = toggle_item_sp(
+      title=lambda: "锐界温和加速 (1.35 m/s²)",
+      description=lambda: "限制最大正加速度为 1.35 m/s²，渐进升油门（0.8 m/s³）并开启油刹互斥，减少突然降挡飙高转；不限制减速与刹车。行车中切换约 1 秒生效。",
+      initial_state=_read_edge_gentle_accel(),
+      callback=_write_edge_gentle_accel)
+
+    def _on_edge_gap_selected(idx: int):
+      lvl = write_edge_follow_gap_level(idx)
+      ui_state.params.put('LongitudinalPersonality', edge_gap_level_to_personality(lvl))
+
+    self.edge_follow_gap_buttons = multiple_button_item_sp(
+      title=lambda: "锐界跟车时距（4档）",
+      description=lambda: "覆盖默认三档时距，支持 0.80 / 1.10 / 1.40 / 1.70 秒；方向盘跟车距键也会循环切换这 4 档（仪表显示 1～4 格）。",
+      buttons=["0.80s", "1.10s", "1.40s", "1.70s"],
+      selected_index=read_edge_follow_gap_level(),
+      button_width=185,
+      callback=_on_edge_gap_selected,
+      inline=False)
+
     self.custom_acc_toggle = toggle_item_sp(
       title=lambda: tr("Custom ACC Speed Increments"),
       description="",
@@ -95,6 +131,8 @@ class CruiseLayout(Widget):
       self._toggles_layout._toggles["IsMetric"],
       self.scc_v_toggle,
       self.accel_boost_toggle,
+      self.edge_gentle_accel_toggle,
+      self.edge_follow_gap_buttons,
       self.custom_acc_toggle,
       self.custom_acc_short_increment,
       self.custom_acc_long_increment,
@@ -113,6 +151,10 @@ class CruiseLayout(Widget):
     self._toggles_layout._update_toggles()
     self.icbm_toggle.show_description(True)
     self.custom_acc_toggle.show_description(True)
+    self.edge_gentle_accel_toggle.action_item.set_state(_read_edge_gentle_accel())
+    self.edge_gentle_accel_toggle.show_description(True)
+    self.edge_follow_gap_buttons.action_item.set_selected_button(read_edge_follow_gap_level(force=True))
+    self.edge_follow_gap_buttons.show_description(True)
 
   def _set_current_panel(self, panel: PanelType):
     self._current_panel = panel
@@ -148,6 +190,12 @@ class CruiseLayout(Widget):
           self.icbm_toggle.show_description(True)
 
       self.accel_boost_toggle.action_item.set_enabled(has_long)
+      is_edge = ui_state.CP.carFingerprint == 'FORD_EDGE_MK2'
+      self.edge_gentle_accel_toggle.set_visible(is_edge)
+      self.edge_gentle_accel_toggle.action_item.set_enabled(is_edge and has_long)
+      self.edge_follow_gap_buttons.set_visible(is_edge)
+      self.edge_follow_gap_buttons.action_item.set_enabled(is_edge and has_long)
+      self.edge_follow_gap_buttons.action_item.set_selected_button(read_edge_follow_gap_level())
 
       if has_long or has_icbm:
         self.custom_acc_toggle.action_item.set_enabled(((has_long and not ui_state.CP.pcmCruise) or has_icbm) and ui_state.is_offroad())
@@ -165,6 +213,11 @@ class CruiseLayout(Widget):
       has_icbm = has_long = False
       self.icbm_toggle.action_item.set_enabled(False)
       self.accel_boost_toggle.action_item.set_enabled(False)
+      self.edge_gentle_accel_toggle.set_visible(True)
+      self.edge_gentle_accel_toggle.action_item.set_enabled(True)
+      self.edge_follow_gap_buttons.set_visible(True)
+      self.edge_follow_gap_buttons.action_item.set_enabled(True)
+      self.edge_follow_gap_buttons.action_item.set_selected_button(read_edge_follow_gap_level())
       self.icbm_toggle.set_description(tr(ONROAD_ONLY_DESCRIPTION))
 
     show_custom_acc_desc = False

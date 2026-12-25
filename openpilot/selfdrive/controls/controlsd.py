@@ -186,7 +186,11 @@ class Controls(ControlsExt):
     hudControl.speedVisible = CC.enabled
     hudControl.lanesVisible = CC.enabled
     hudControl.leadVisible = self.sm['longitudinalPlan'].hasLead
-    hudControl.leadDistanceBars = self.sm['selfdriveState'].personality.raw + 1
+    if self.CP.carFingerprint == 'FORD_EDGE_MK2' and self.CP.openpilotLongitudinalControl:
+      from opendbc.car.ford.edge_tuning import read_edge_follow_gap_level
+      hudControl.leadDistanceBars = read_edge_follow_gap_level() + 1
+    else:
+      hudControl.leadDistanceBars = self.sm['selfdriveState'].personality.raw + 1
     hudControl.visualAlert = self.sm['selfdriveState'].alertHudVisual
 
     hudControl.rightLaneVisible = True
