@@ -1,0 +1,315 @@
+VERSION ""
+
+BU_: XXX
+
+BO_ 96 CAR_OVERALL_SIGNALS2: 64 XXX
+ SG_ SIG_b0 : 7|8@0+ (1,0) [0|255] "" XXX
+ SG_ SIG_b7 : 59|4@0+ (1,0) [0|15] "" XXX
+ SG_ CRC : 71|8@0+ (1,0) [0|255] "" XXX
+ SG_ GAS_POSITION : 79|8@0+ (0.393700787,0) [0|100] "%" XXX
+ SG_ BRAKE_PRESSED : 86|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b12 : 103|8@0+ (0.393700787,0) [0|100.393700685] "%" XXX
+ SG_ COUNTER : 123|4@0+ (1,0) [0|14] "" XXX
+ SG_ CRC_2 : 135|8@0+ (1,0) [0|255] "" XXX
+ SG_ SIG_b17_18 : 143|10@0+ (1,0) [0|1023] "" XXX
+ SG_ SIG_b18_19 : 144|9@0+ (1,-175) [-175|336] "" XXX
+ SG_ SIG_b22_23 : 180|9@0+ (1,-176) [-176|335] "" XXX
+ SG_ COUNTER_2 : 187|4@0+ (1,0) [0|15] "" XXX
+ SG_ CRC_3 : 199|8@0+ (1,0) [0|255] "" XXX
+ SG_ CRC_4 : 263|8@0+ (1,0) [0|255] "" XXX
+ SG_ SIG_b37 : 302|4@0+ (1,0) [0|15] "" XXX
+ SG_ SIG_b46 : 370|1@0+ (1,0) [0|1] "" XXX
+
+BO_ 124 ODOMETER_07C: 64 XXX
+ SG_ SIG_b36 : 295|3@0+ (1,0) [0|4] "" XXX
+
+BO_ 161 STEER_AND_AP_STALK: 8 XXX
+ SG_ CRC : 7|8@0+ (1,0) [0|255] "" XXX
+ SG_ STEERING_ANGLE : 13|13@0+ (0.1,0) [0|819.1] "degs" XXX
+ SG_ STEERING_DIRECTION : 16|1@0+ (1,0) [0|1] "" XXX
+ SG_ STEERING_RATE : 29|12@0+ (0.2,0) [0|819] "deg/s" XXX
+ SG_ RATE_DIRECTION : 33|2@0+ (1,0) [0|3] "" XXX
+ SG_ STALK_B5_LOW : 43|4@0+ (1,0) [0|15] "" XXX
+ SG_ AP_REDUCE_DISTANCE_COMMAND : 44|1@0+ (1,0) [0|1] "" XXX
+ SG_ AP_INCREASE_DISTANCE_COMMAND : 45|1@0+ (1,0) [0|1] "AUTOPILOT_STALK" XXX
+ SG_ AP_CANCEL_COMMAND : 46|1@0+ (1,0) [0|1] "" XXX
+ SG_ AP_ENABLE_COMMAND : 47|1@0+ (1,0) [0|1] "" XXX
+ SG_ AP_DECREASE_SPEED_COMMAND : 50|1@0+ (1,0) [0|1] "" XXX
+ SG_ AP_INCREASE_SPEED_COMMAND : 51|1@0+ (1,0) [0|1] "" XXX
+ SG_ COUNTER : 59|4@0+ (1,0) [0|14] "" XXX
+
+BO_ 259 SPEED_103: 64 XXX
+ SG_ SIG_b24 : 199|8@0+ (1,0) [0|255] "" XXX
+ SG_ SIG_b25 : 207|8@0+ (1,0) [0|255] "" XXX
+ SG_ SIG_b26 : 215|8@0+ (1,0) [0|255] "" XXX
+ SG_ SIG_b28 : 231|8@0+ (1,0) [0|255] "" XXX
+ SG_ SIG_b29 : 239|8@0+ (1,0) [0|255] "Khp" XXX
+ SG_ SIG_b31 : 251|4@0+ (1,0) [0|15] "" XXX
+
+BO_ 273 STATUS_111: 8 XXX
+ SG_ SIG_b0 : 7|8@0+ (1,0) [0|255] "" XXX
+ SG_ SIG_b5_6 : 46|13@0+ (1,0) [0|8191] "" XXX
+ SG_ COUNTER : 59|4@0+ (1,0) [0|14] "" XXX
+
+BO_ 288 BRAKE2: 64 XXX
+ SG_ SIG_b0 : 7|8@0+ (1,0) [0|255] "" XXX
+ SG_ PEDAL_BRAKE_PRESSED : 11|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b2 : 22|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b4 : 37|4@0+ (1,0) [0|3] "" XXX
+ SG_ SIG_b5 : 47|8@0+ (1,0) [0|255] "" XXX
+ SG_ COUNTER : 59|4@0+ (1,0) [0|15] "" XXX
+
+BO_ 299 STEER_CMD: 64 XXX
+ SG_ CRC_X9B : 71|8@0+ (1,0) [0|255] "" XXX
+ SG_ TORQUE_REFLECTED : 73|8@0- (1,-1) [-129|126] "" XXX
+ SG_ CAMERA_B9_BIT2 : 74|1@0+ (1,0) [0|1] "" XXX
+ SG_ BASIC_CHECKSUM : 79|6@0+ (1,0) [0|63] "" XXX
+ SG_ SET_ME_X01 : 79|1@0+ (1,0) [0|1] "" XXX
+ SG_ TORQUE_CMD : 102|10@0- (1,1) [-511|512] "" XXX
+ SG_ INVERT_DIRECTION : 103|1@0+ (1,0) [0|1] "" XXX
+ SG_ COUNTER : 123|4@0+ (1,0) [0|14] "" XXX
+ SG_ STEER_REQUEST : 125|1@0+ (1,0) [0|1] "" XXX
+ SG_ BYPASS_ME : 135|64@0+ (1,0) [0|18446744073709551615] "" XXX
+ SG_ CRC_X34 : 135|8@0+ (1,0) [0|255] "" XXX
+ SG_ COUNTER_2 : 187|4@0+ (1,0) [0|14] "" XXX
+ SG_ LIVE_TAIL_A : 455|32@0+ (1,0) [0|4294967295] "" XXX
+ SG_ LIVE_TAIL_B : 487|32@0+ (1,0) [0|4294967295] "" XXX
+
+BO_ 302 BRAKE_PEDAL: 64 XXX
+ SG_ CRC : 7|8@0+ (1,0) [0|255] "" XXX
+ SG_ BRAKE_PEDAL_TRAVEL : 15|12@0+ (1,0) [0|4095] "" XXX
+ SG_ SIG_b3_4 : 31|12@0+ (1,0) [0|4095] "" XXX
+ SG_ SIG_b5_6 : 47|10@0+ (1,0) [0|1023] "" XXX
+ SG_ SIG_b6 : 50|1@0+ (1,0) [0|1] "" XXX
+ SG_ COUNTER : 59|4@0+ (1,0) [0|14] "" XXX
+ SG_ SIG_b8 : 71|8@0+ (1,0) [0|255] "" XXX
+ SG_ COUNTER_2 : 123|4@0+ (1,0) [0|15] "" XXX
+ SG_ SIG_b16 : 135|8@0+ (1,0) [0|255] "" XXX
+ SG_ COUNTER_3 : 187|4@0+ (1,0) [0|15] "" XXX
+ SG_ SIG_b24 : 199|8@0+ (1,0) [0|255] "" XXX
+ SG_ COUNTER_4 : 251|4@0+ (1,0) [0|15] "" XXX
+ SG_ SIG_b32 : 263|8@0+ (1,0) [0|255] "" XXX
+ SG_ COUNTER_5 : 315|4@0+ (1,0) [0|15] "" XXX
+
+BO_ 303 CAR_OVERALL_SIGNALS: 64 XXX
+ SG_ CRC : 71|8@0+ (1,0) [0|255] "" XXX
+ SG_ SIG_b9 : 73|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b10 : 80|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b10_X : 83|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b10_X_X : 86|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b14 : 113|1@0+ (1,0) [0|1] "" XXX
+ SG_ COUNTER : 123|4@0+ (1,0) [0|14] "" XXX
+ SG_ CRC_2 : 135|8@0+ (1,0) [0|255] "" XXX
+ SG_ SIG_b20 : 161|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b20_X : 162|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b20_X_X : 163|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b20_X_X_X : 165|1@0+ (1,0) [0|1] "" XXX
+ SG_ DRIVE_MODE : 166|2@0+ (1,0) [0|3] "" XXX
+ SG_ BRAKE_SIGNAL : 176|1@0+ (1,0) [0|1] "" XXX
+ SG_ COUNTER_2 : 187|4@0+ (1,0) [0|15] "" XXX
+ SG_ EXTRA_b38 : 311|8@0+ (1,0) [0|255] "" XXX
+
+BO_ 311 BRAKE: 64 XXX
+ SG_ SIG_b8 : 71|8@0+ (1,0) [0|255] "" XXX
+ SG_ SIG_b9 : 77|1@0+ (1,0) [0|1] "" XXX
+ SG_ EXTRA_b11 : 95|8@0+ (1,0) [0|255] "" XXX
+ SG_ SIG_b12 : 101|2@0+ (1,0) [0|3] "" XXX
+ SG_ COUNTER : 123|4@0+ (1,0) [0|14] "" XXX
+ SG_ CRC : 135|8@0+ (1,0) [0|255] "" XXX
+ SG_ SIG_b17 : 142|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b17_X : 143|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b19 : 152|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b19_X : 153|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b19_X_X : 154|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b19_X_X_X : 155|1@0+ (1,0) [0|1] "" XXX
+ SG_ COUNTER_2 : 187|4@0+ (1,0) [0|15] "" XXX
+ SG_ CRC_2 : 199|8@0+ (1,0) [0|255] "" XXX
+ SG_ BRAKE_PRESSURE : 207|13@0+ (1,0) [0|8191] "" XXX
+ SG_ COUNTER_3 : 251|4@0+ (1,0) [0|15] "" XXX
+ SG_ SIG_b32 : 263|8@0+ (1,0) [0|255] "" XXX
+ SG_ CRC_3 : 327|8@0+ (1,0) [0|255] "" XXX
+
+BO_ 315 WHEEL_SPEEDS: 64 XXX
+ SG_ CRC : 7|8@0+ (1,0) [0|255] "" XXX
+ SG_ FRONT_LEFT_WHEEL_SPEED : 12|13@0+ (0.05924739,0) [0|485.29537149] "kph" XXX
+ SG_ FRONT_RIGHT_WHEEL_SPEED : 28|13@0+ (0.05924739,0) [0|485.29537149] "kph" XXX
+ SG_ SIG_b5_6 : 47|16@0+ (1,0) [0|65535] "" XXX
+ SG_ COUNTER : 59|4@0+ (1,0) [0|14] "" XXX
+ SG_ CRC_2 : 327|8@0+ (1,0) [0|255] "" XXX
+ SG_ REAR_LEFT_WHEEL_SPEED : 332|13@0+ (0.05924739,0) [0|485.29537149] "kph" XXX
+ SG_ REAR_RIGHT_WHEEL_SPEED : 348|13@0+ (0.05924739,0) [0|485.29537149] "kph" XXX
+ SG_ SIG_b45_46 : 367|16@0+ (1,0) [0|65535] "" XXX
+ SG_ COUNTER_X : 379|4@0+ (1,0) [0|15] "" XXX
+
+BO_ 323 ACC_CMD: 64 XXX
+ SG_ CRC_BRAKE_0xEF : 71|8@0+ (1,0) [0|255] "" XXX
+ SG_ REQUEST_FLAGS : 79|3@0+ (1,0) [0|7] "" XXX
+ SG_ BRAKE_OR_GAS_REQ : 76|5@0+ (1,0) [0|31] "" XXX
+ SG_ BYPASSME_1 : 87|18@0+ (1,0) [0|262143] "" XXX
+ SG_ STANDSTILL_1 : 101|1@0+ (1,0) [0|1] "" XXX
+ SG_ BRAKE_CMD : 111|8@0+ (0.7142857142857143,-100.0) [-100|0] "%" XXX
+ SG_ SPEED_REAL : 119|8@0+ (1,0) [0|255] "Kph" XXX
+ SG_ COUNTER_BRAKE : 123|4@0+ (1,0) [0|15] "" XXX
+ SG_ BYPASSME_2 : 135|64@0+ (1,0) [0|18446744073709551615] "" XXX
+ SG_ CRC_ACC_0x8A : 135|8@0+ (1,0) [0|255] "" XXX
+ SG_ ACC_MODE : 143|4@0+ (1,0) [0|15] "" XXX
+ SG_ LONG_STATE : 159|4@0+ (1,0) [0|15] "" XXX
+ SG_ COUNTER_MID : 187|4@0+ (1,0) [0|15] "" XXX
+ SG_ CRC_ACC_0x87 : 199|8@0+ (1,0) [0|255] "" XXX
+ SG_ BYPASS_ACC1 : 207|16@0+ (1,0) [0|65535] "" XXX
+ SG_ GAS_CMD : 220|13@0+ (0.012208521548040533,0) [0|100] "%" XXX
+ SG_ STANDSTILL_2 : 223|3@0+ (1,0) [0|7] "" XXX
+ SG_ BYPASS_ACC2 : 238|19@0+ (1,0) [0|524287] "" XXX
+ SG_ STANDSTILL_3 : 239|1@0+ (1,0) [0|1] "" XXX
+ SG_ COUNTER_ACC : 251|4@0+ (1,0) [0|15] "" XXX
+ SG_ LIVE_TAIL_A : 455|32@0+ (1,0) [0|4294967295] "" XXX
+ SG_ LIVE_TAIL_B : 487|32@0+ (1,0) [0|4294967295] "" XXX
+
+BO_ 327 RX_STEER_RELATED: 64 XXX
+ SG_ A_CRC_XCE : 7|8@0+ (1,0) [0|255] "" XXX
+ SG_ A_BYPASSME_2 : 8|45@0+ (1,0) [0|35184372088831] "" XXX
+ SG_ A_RX_STEER_REQUESTED : 10|2@0+ (1,0) [0|3] "" XXX
+ SG_ A_BYPASSME_1 : 15|5@0+ (1,0) [0|31] "" XXX
+ SG_ A_COUNTER : 59|4@0+ (1,0) [0|15] "" XXX
+ SG_ B_CRC_X61 : 71|8@0+ (1,0) [0|255] "" XXX
+ SG_ B_RX_DRIVER_TORQUE : 78|11@0- (1,0) [-1024|1023] "" XXX
+ SG_ B_BYPASSME_1 : 79|1@0+ (1,0) [0|1] "" XXX
+ SG_ B_BYPASSME_2 : 83|25@0+ (1,0) [0|33554431] "" XXX
+ SG_ B_RX_EPS_TORQUE : 106|11@0- (1,548) [-476|1571] "" XXX
+ SG_ B_COUNTER : 123|4@0+ (1,0) [0|15] "" XXX
+ SG_ B_BYPASSME_4 : 124|1@0+ (1,0) [0|1] "" XXX
+ SG_ EPS_FAULT_PERMANENT : 125|1@0+ (1,0) [0|1] "" XXX
+ SG_ B_BYPASSME_3 : 127|2@0+ (1,0) [0|3] "" XXX
+
+BO_ 347 YAW_15B: 64 XXX
+ SG_ SIG_b11 : 95|7@0- (1,0) [0|127] "" XXX
+
+BO_ 357 EMPTY_165: 8 XXX
+
+BO_ 367 RADAR_BEHIND: 64 XXX
+ SG_ BSM_RIGHT : 82|2@0+ (1,0) [0|3] "" XXX
+ SG_ BSM_LEFT : 85|2@0+ (1,0) [0|3] "" XXX
+ SG_ SIG_b20_21 : 161|6@0+ (1,0) [0|63] "" XXX
+ SG_ SIG_b21_22 : 171|7@0+ (1,0) [0|127] "" XXX
+ SG_ SIG_b34_35 : 277|8@0- (1,0) [-128|127] "" XXX
+ SG_ SIG_b36_37 : 291|8@0+ (1,0) [0|255] "" XXX
+
+BO_ 395 CAM_18B: 64 XXX
+ SG_ SIG_b9 : 72|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b9_X : 74|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b9_X_X : 76|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b9_X_X_X : 79|3@0+ (1,0) [0|7] "" XXX
+ SG_ SIG_b12 : 103|8@0+ (1,0) [0|255] "" XXX
+
+BO_ 412 LIGHTS: 16 XXX
+ SG_ SIG_b3_4 : 24|3@0+ (1,0) [0|7] "" XXX
+ SG_ RIGHT_TURN_SIGNAL : 30|1@0+ (1,0) [0|1] "" XXX
+ SG_ LEFT_TURN_SIGNAL : 31|1@0+ (1,0) [0|1] "" XXX
+
+BO_ 415 CAM_19F: 64 XXX
+
+BO_ 546 CAM_222: 64 XXX
+
+BO_ 566 GWM_TANK500_GEAR_MAIN: 64 XXX
+ SG_ GEAR_POSITION : 110|2@0+ (1,0) [0|3] "" XXX
+
+BO_ 573 LATERAL_STATE: 64 XXX
+ SG_ BYPASSME_1 : 71|32@0+ (1,0) [0|4294967295] "" XXX
+ SG_ BYPASSME_2 : 103|32@0+ (1,0) [0|4294967295] "" XXX
+ SG_ CRC_X66 : 135|8@0+ (1,0) [0|255] "" XXX
+ SG_ LKAS_STATE : 141|3@0+ (1,0) [0|7] "" XXX
+ SG_ BY_PASSME : 146|39@0+ (1,0) [0|549755813887] "" XXX
+ SG_ CRUISE_STATE : 151|5@0+ (1,0) [0|7] "" XXX
+ SG_ LIVE_MID : 159|16@0+ (1,0) [0|65535] "" XXX
+ SG_ COUNTER : 187|4@0+ (1,0) [0|14] "" XXX
+ SG_ BYPASSME_3 : 199|32@0+ (1,0) [0|4294967295] "" XXX
+ SG_ BYPASSME_4 : 231|32@0+ (1,0) [0|4294967295] "" XXX
+ SG_ BYPASSME_5 : 263|32@0+ (1,0) [0|4294967295] "" XXX
+ SG_ BYPASSME_6 : 295|32@0+ (1,0) [0|4294967295] "" XXX
+ SG_ LIVE_TAIL_A : 455|32@0+ (1,0) [0|4294967295] "" XXX
+ SG_ LIVE_TAIL_B : 487|32@0+ (1,0) [0|4294967295] "" XXX
+
+BO_ 581 LOCK: 8 XXX
+ SG_ CRC : 7|8@0+ (1,0) [0|255] "" XXX
+ SG_ EXTRA_b1 : 12|12@0+ (0.002,-5.648) [-5.648|2.542] "m/s2" XXX
+ SG_ SIG_b3_4 : 27|11@0+ (1,0) [0|2047] "" XXX
+ SG_ EXTRA_b5 : 47|16@0- (0.0002375,-2.07124) [-0.383|0.379] "rad/s" XXX
+ SG_ COUNTER : 59|4@0+ (1,0) [0|14] "" XXX
+
+BO_ 639 ODOMETER_27F: 16 XXX
+ SG_ SIG_b0 : 7|8@0+ (1,0) [0|255] "" XXX
+ SG_ SIG_b2_3 : 23|16@0+ (1,0) [0|65535] "" XXX
+ SG_ COUNTER : 59|4@0+ (1,0) [0|14] "" XXX
+
+BO_ 649 DRIVE_MODE: 64 XXX
+ SG_ DRIVE_MODE_ENABLED : 382|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b47_X : 383|1@0+ (1,0) [0|1] "" XXX
+
+BO_ 671 CFG_29F: 8 XXX
+ SG_ SIG_b5_6 : 41|6@0+ (1,0) [0|63] "" XXX
+
+BO_ 683 ACC: 64 XXX
+ SG_ CRC_X25 : 71|8@0+ (1,0) [0|255] "" XXX
+ SG_ COUNTER : 123|4@0+ (1,0) [0|14] "" XXX
+ SG_ CRC : 135|8@0+ (1,0) [0|255] "" XXX
+ SG_ SIG_b18 : 146|3@0+ (1,0) [0|7] "" XXX
+ SG_ CRUISE_STATE_2 : 149|3@0+ (1,0) [0|7] "" XXX
+ SG_ SIG_b19 : 155|1@0+ (1,0) [0|1] "" XXX
+ SG_ FOLLOW_STATE_ECHO : 174|2@0+ (1,0) [0|3] "" XXX
+ SG_ ACC_DISTANCE_LEVEL : 170|3@0+ (1,0) [0|4] "" XXX
+ SG_ ACC_SPEED_SELECTION : 183|8@0+ (1,0) [0|255] "Kph" XXX
+ SG_ COUNTER_2 : 187|4@0+ (1,0) [0|15] "" XXX
+
+BO_ 696 CAM_2B8: 64 XXX
+ SG_ SIG_b2_3 : 20|9@0+ (1,0) [0|511] "" XXX
+ SG_ SIG_b3_4 : 27|12@0+ (1,0) [0|4095] "" XXX
+ SG_ SIG_b5 : 47|8@0+ (1,0) [0|255] "" XXX
+ SG_ SIG_b5_6 : 47|12@0+ (1,0) [0|4095] "" XXX
+ SG_ SIG_b6_7 : 51|12@0+ (1,0) [0|4095] "" XXX
+ SG_ SIG_b33_34 : 265|10@0+ (1,0) [0|1023] "" XXX
+ SG_ SIG_b44_45 : 354|7@0+ (1,0) [0|127] "" XXX
+ SG_ SIG_b60 : 480|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b60_X : 486|2@0+ (1,0) [0|3] "" XXX
+
+BO_ 714 BUTTONS: 8 XXX
+ SG_ SIG_b2 : 16|1@0+ (1,0) [0|1] "" XXX
+
+BO_ 793 DOOR_DRIVER: 16 XXX
+ SG_ SIG_b2 : 16|1@0+ (1,0) [0|1] "" XXX
+ SG_ DOOR_REAR_RIGHT_OPEN : 19|1@0+ (1,0) [0|1] "" XXX
+ SG_ DOOR_FRONT_RIGHT_OPEN : 20|1@0+ (1,0) [0|1] "" XXX
+ SG_ DOOR_REAR_LEFT_OPEN : 21|1@0+ (1,0) [0|1] "" XXX
+ SG_ DOOR_DRIVER_OPEN : 22|1@0+ (1,0) [0|1] "" XXX
+
+BO_ 837 CFG_345: 16 XXX
+ SG_ SIG_b1 : 13|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b4 : 34|1@0+ (1,0) [0|1] "" XXX
+
+BO_ 849 SEATBELT: 16 XXX
+ SG_ SIG_b0 : 7|8@0+ (1,0) [0|255] "" XXX
+ SG_ SEAT_BELT_DRIVER_STATE : 11|1@0+ (1,0) [0|1] "" XXX
+ SG_ SIG_b3 : 24|1@0+ (1,0) [0|1] "" XXX
+ SG_ COUNTER : 59|4@0+ (1,0) [0|14] "" XXX
+
+VAL_ 124 SIG_b36 0 "NOT_PUBLISHED" 1 "PARK" 2 "REVERSE" 3 "NEUTRAL" 4 "DRIVE" ;
+VAL_ 161 RATE_DIRECTION 1 "clockwise" 2 "clockwise" 3 "clockwise";
+VAL_ 303 DRIVE_MODE 0 "PARK" 1 "DRIVE" 3 "PARK";
+VAL_ 303 EXTRA_b38 0 "not_active" 3 "cruise_active" ;
+VAL_ 311 EXTRA_b11 64 "takeover_off_lattice" 96 "idle" 98 "request_acked" 112 "executing_unacked" 114 "request_acked_executing";
+VAL_ 311 SIG_b12 0 "unpowered_baseline" 1 "normal" 2 "held_after_stop";
+VAL_ 323 BRAKE_OR_GAS_REQ 0 "OFF" 4 "INACTIVE" 8 "STANDBY" 12 "GAS_REQ" 13 "BRAKE_REQ" 20 "LAUNCH" 21 "TRANSITION" 25 "HOLD";
+VAL_ 323 ACC_MODE 0 "idle_at_rest" 1 "no_lead" 2 "steady" 3 "correcting";
+VAL_ 323 LONG_STATE 1 "released" 2 "standby" 3 "demanding" 5 "transition" 6 "hold" 7 "hold_settled";
+VAL_ 323 STANDSTILL_2 3 "active" 4 "inactive";
+VAL_ 323 STANDSTILL_3 0 "active" 1 "inactive";
+VAL_ 566 GEAR_POSITION 0 "PARK" 1 "REVERSE" 2 "NEUTRAL" 3 "DRIVE";
+VAL_ 573 LKAS_STATE 5 "active" 2 "require_hands_on_steer" 3 "drift_out_left" 4 "drift_out_right";
+VAL_ 683 CRUISE_STATE_2 0 "deactivated" 1 "deactivated" 2 "deactivated" 3 "activated" 4 "activated" 5 "activated" 6 "activated" 7 "activated";
+CM_ SG_ 323 SPEED_REAL "ACC set/target speed (Kph), NOT instantaneous actual speed. Verified on 20-min stock-ACC driving: holds constant 56 (also 47/38) while actual wheel speed varies 14-62 kph. Use 0x13B WHEEL_SPEEDS for actual speed. zhpilot uses ACC_SPEED_SELECTION (0x2AB) for cruise speed, not this.";
+CM_ SG_ 323 ACC_MODE "OP-owned longitudinal state byte (b17 high nibble). Reads 0 while the stock ACC owns longitudinal (verified across static+dynamic captures); written by gwmcan.create_longitudinal_command (ACC_MODE_STEADY=2) only when openpilot owns longitudinal.";
+CM_ SG_ 323 LONG_STATE "OP-owned longitudinal state byte (b19 high nibble). Reads 0 while stock ACC owns longitudinal; written (demanding=3 / standby=2) only when openpilot owns longitudinal. carcontroller reads it for stock-hold detection.";
+CM_ SG_ 323 BRAKE_OR_GAS_REQ "Low five bits of the request byte. Upper three bits are REQUEST_FLAGS. The factory camera owns domains 20, 21 and 25 during launch and hold.";
+CM_ SG_ 581 EXTRA_b1 "Longitudinal acceleration (m/s2), factor 0.002 offset -5.648, range -5.648..2.542. Sign verified SAME as actual acceleration (positive=accelerating): Tank corr 0.95 vs aEgo, Raptor corr 0.76 vs wheel-derived accel on 20-min drive.";
+CM_ SG_ 581 EXTRA_b5 "Yaw rate (rad/s), signed, factor 0.0002375 offset -2.07124. Device-correct.";
+CM_ SG_ 303 EXTRA_b38 "Cruise-active flag. RAPTOR value table uses 3=cruise_active (Tank uses 72 - do not mix). Verified 0=not_active when cruise off.";
+CM_ SG_ 311 EXTRA_b11 "Brake-request acknowledge state machine: 64=takeover_off_lattice,96=idle,98=request_acked,112=executing_unacked,114=request_acked_executing. Verified 96=idle at rest.";

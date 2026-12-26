@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BLE 环境检查</title>
+<style>
+  body { background: #0b1220; color: #e8eefc; font-family: monospace; padding: 18px; font-size: 15px; line-height: 1.7; }
+  .ok { color: #3ddc97; } .bad { color: #ff6b6b; }
+  pre { white-space: pre-wrap; word-break: break-all; }
+</style>
+</head>
+<body>
+<pre id="out">checking…</pre>
+<script>
+  const info = {
+    isSecureContext: window.isSecureContext,
+    bluetooth: typeof navigator.bluetooth,
+    getAvailability: navigator.bluetooth && typeof navigator.bluetooth.getAvailability === "function",
+    requestDevice: navigator.bluetooth && typeof navigator.bluetooth.requestDevice === "function",
+    userAgent: navigator.userAgent,
+    origin: location.origin,
+  };
+  document.getElementById("out").innerHTML =
+    "isSecureContext: " + (info.isSecureContext ? "<span class='ok'>true</span>" : "<span class='bad'>false</span>") + "\n" +
+    "navigator.bluetooth: " + (info.bluetooth === "object" ? "<span class='ok'>object</span>" : "<span class='bad'>" + info.bluetooth + "</span>") + "\n" +
+    "requestDevice: " + (info.requestDevice ? "<span class='ok'>yes</span>" : "<span class='bad'>no</span>") + "\n" +
+    "getAvailability: " + (info.getAvailability ? "<span class='ok'>yes</span>" : "<span class='bad'>no</span>") + "\n" +
+    "origin: " + info.origin + "\n\n" +
+    info.userAgent;
+</script>
+</body>
+</html>

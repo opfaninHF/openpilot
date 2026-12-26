@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<title>C3XL 蓝牙设置</title>
+<style>
+  :root {
+    --bg: #0b1220;
+    --panel: #131c2e;
+    --panel2: #1a2539;
+    --line: #24314a;
+    --text: #e8eefc;
+    --muted: #8fa0bf;
+    --accent: #3ddc97;
+    --accent2: #4aa8ff;
+    --warn: #ffb454;
+    --danger: #ff6b6b;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  header {
+    position: sticky; top: 0; z-index: 10;
+    display: flex; align-items: center; gap: 12px;
+    padding: 14px 16px;
+    background: rgba(11, 18, 32, .92);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
+  .logo {
+    width: 42px; height: 42px; border-radius: 12px;
+    display: grid; place-items: center;
+    background: linear-gradient(135deg, #143d33, #12314f);
+    color: var(--accent); font-weight: 800; font-size: 13px; letter-spacing: .5px;
+    border: 1px solid #1f4d44;
+  }
+  h1 { font-size: 17px; margin: 0; font-weight: 650; letter-spacing: .2px; }
+  #subtitle { margin: 2px 0 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button {
+    font: inherit; color: inherit; border: 0; cursor: pointer;
+    background: var(--panel2); border-radius: 10px; padding: 9px 14px;
+    font-size: 14px; font-weight: 600;
+  }
+  button:active { transform: scale(.97); }
+  button.primary { background: var(--accent); color: #06281c; }
+  button.ghost { background: transparent; border: 1px solid var(--line); color: var(--muted); }
+  button:disabled { opacity: .45; cursor: default; transform: none; }
+  main { flex: 1; padding: 14px 14px 90px; max-width: 760px; width: 100%; margin: 0 auto; }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 14px; margin-bottom: 12px;
+  }
+  .device-head { display: flex; align-items: center; gap: 10px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.on { background: var(--accent); box-shadow: 0 0 0 4px rgba(61,220,151,.12); }
+  .device-name { font-weight: 650; font-size: 15px; }
+  .device-meta { color: var(--muted); font-size: 12px; margin-top: 2px; word-break: break-all; }
+  .badge {
+    display: inline-block; padding: 3px 8px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; border: 1px solid var(--line); color: var(--muted);
+  }
+  .badge.offroad { color: var(--accent); border-color: #1f5a45; background: #0f2a21; }
+  .badge.onroad { color: var(--warn); border-color: #5a431f; background: #2a210f; }
+  .banner {
+    display: flex; gap: 10px; align-items: flex-start;
+    border-radius: 12px; padding: 11px 12px; margin-bottom: 12px;
+    background: #2a210f; border: 1px solid #5a431f; color: #ffd49a; font-size: 13px; line-height: 1.5;
+  }
+  .banner.hidden { display: none; }
+
+  .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  .search {
+    flex: 1; min-width: 160px; display: flex; align-items: center; gap: 8px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 0 12px;
+  }
+  .search input {
+    flex: 1; background: transparent; border: 0; outline: 0; color: var(--text);
+    font: inherit; font-size: 14px; padding: 11px 0;
+  }
+  .search svg { flex: none; opacity: .55; }
+  .chk { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--muted); user-select: none; }
+  .chk input { accent-color: var(--accent); width: 16px; height: 16px; }
+
+  .progress { height: 4px; background: var(--panel2); border-radius: 999px; overflow: hidden; margin-bottom: 10px; }
+  .progress.hidden { display: none; }
+  #progressBar { height: 100%; width: 35%; background: linear-gradient(90deg, var(--accent2), var(--accent)); border-radius: 999px; animation: slide 1.1s ease-in-out infinite; }
+  @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(320%); } }
+
+  #list { display: flex; flex-direction: column; gap: 8px; }
+  .row {
+    display: flex; align-items: center; gap: 12px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 11px 12px;
+  }
+  .row.dirty { border-color: #6a5a1f; background: #1d1b12; }
+  .row .info { flex: 1; min-width: 0; }
+  .row .k { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; word-break: break-all; }
+  .row .tags { margin-top: 3px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .tag {
+    font-size: 10px; letter-spacing: .3px; font-weight: 700;
+    padding: 2px 6px; border-radius: 6px; background: #1c2942; color: #9fb6dc;
+  }
+  .tag.ro { background: #2a1e1e; color: #d99; }
+  .tag.dirty-tag { background: #3d3210; color: #ffd479; }
+  .row .editor { flex: none; display: flex; align-items: center; }
+  .row input[type=text], .row input[type=number] {
+    width: 150px; max-width: 42vw; background: var(--panel2); color: var(--text);
+    border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px;
+    font: inherit; font-size: 13px; outline: 0;
+  }
+  .row input:focus { border-color: var(--accent2); }
+  .row input:disabled { opacity: .6; }
+  .row input.mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .row.bool .editor { width: 52px; justify-content: flex-end; }
+  .switch { position: relative; width: 46px; height: 28px; flex: none; }
+  .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; }
+  .switch span {
+    position: absolute; inset: 0; border-radius: 999px; background: #2a3650;
+    transition: background .18s;
+  }
+  .switch span::after {
+    content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px;
+    border-radius: 50%; background: #c7d4ea; transition: transform .18s, background .18s;
+  }
+  .switch input:checked + span { background: #1f6b4d; }
+  .switch input:checked + span::after { transform: translateX(18px); background: var(--accent); }
+  .switch input:disabled + span { opacity: .5; }
+
+  .empty { text-align: center; color: var(--muted); padding: 48px 20px; font-size: 14px; line-height: 1.7; }
+  .empty .big { font-size: 38px; margin-bottom: 10px; opacity: .7; }
+
+  footer {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+    display: flex; align-items: center; gap: 12px;
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    background: rgba(11, 18, 32, .95); backdrop-filter: blur(12px);
+    border-top: 1px solid var(--line);
+  }
+  #status { flex: 1; color: var(--muted); font-size: 12px; line-height: 1.4; }
+  #saveBtn { padding: 11px 20px; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 86px; transform: translate(-50%, 20px);
+    background: #22304a; color: var(--text); padding: 10px 16px; border-radius: 999px;
+    font-size: 13px; opacity: 0; pointer-events: none; transition: all .2s; z-index: 50;
+    max-width: 90vw; text-align: center;
+  }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #toast.err { background: #4a2222; color: #ffd7d7; }
+
+  details.logbox { margin-top: 18px; color: var(--muted); font-size: 12px; }
+  details.logbox summary { cursor: pointer; padding: 8px 0; }
+  #log { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.6;
+         background: #0a101c; border: 1px solid var(--line); border-radius: 10px; padding: 10px;
+         max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+  .help { color: var(--muted); font-size: 12px; line-height: 1.6; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="logo">C3XL</div>
+    <div style="min-width:0">
+      <h1>蓝牙设置</h1>
+      <p id="subtitle">未连接 · 读取 / 修改车机参数</p>
+    </div>
+  </div>
+  <button id="connectBtn" class="primary">连接</button>
+</header>
+
+<main>
+  <div id="deviceCard" class="card" style="display:none">
+    <div class="device-head">
+      <span class="dot" id="deviceDot"></span>
+      <div style="flex:1;min-width:0">
+        <div class="device-name" id="deviceName">—</div>
+        <div class="device-meta" id="deviceMeta"></div>
+      </div>
+      <span class="badge" id="stateBadge">—</span>
+    </div>
+  </div>
+
+  <div id="onroadBanner" class="banner hidden">
+    <span>⚠️</span>
+    <span>车机当前处于 <b>onroad</b> 状态，可以读取设置，但修改会被拒绝。请停车后再保存。</span>
+  </div>
+
+  <div class="toolbar">
+    <div class="search">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path>
+      </svg>
+      <input id="search" placeholder="搜索参数名，例如 IsMetric、Longitudinal" autocomplete="off">
+    </div>
+    <label class="chk"><input type="checkbox" id="persistentOnly" checked> 只看持久设置</label>
+    <button id="refreshBtn" class="ghost">刷新</button>
+  </div>
+
+  <div id="progress" class="progress hidden"><div id="progressBar"></div></div>
+  <div id="list"></div>
+  <div id="empty" class="empty">
+    <div class="big">📶</div>
+    点击右上角「连接」，选择 <b>c3xl-ble</b><br>
+    连接后即可读取和修改车机设置
+  </div>
+
+  <details class="logbox">
+    <summary>运行日志 / 帮助</summary>
+    <div id="log"></div>
+    <p class="help">
+      本页面使用 Web Bluetooth，需要 Android Chrome / Edge，并通过 HTTPS 打开。<br>
+      首次打开自签名证书时选择「高级 → 继续前往」即可。
+    </p>
+  </details>
+</main>
+
+<footer>
+  <div id="status">未连接</div>
+  <button id="saveBtn" class="primary" disabled>保存修改</button>
+</footer>
+
+<div id="toast"></div>
+
+<script>
+(() => {
+  "use strict";
+
+  const SERVICE_UUID = "8ec90001-f315-4f60-9fb8-838830daea50";
+  const RX_UUID = "8ec90002-f315-4f60-9fb8-838830daea50";
+  const TX_UUID = "8ec90003-f315-4f60-9fb8-838830daea50";
+
+  const $ = (id) => document.getElementById(id);
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder("utf-8");
+
+  const state = {
+    device: null,
+    server: null,
+    service: null,
+    rx: null,
+    tx: null,
+    connected: false,
+    mtu: 23,
+    nextId: 1,
+    pending: new Map(),
+    rxText: "",
+    keys: [],
+    values: {},
+    rows: new Map(),
+    dirty: new Set(),
+    loading: false,
+    writeChain: Promise.resolve(),
+  };
+
+  function toast(message, isError = false) {
+    const el = $("toast");
+    el.textContent = message;
+    el.className = "show" + (isError ? " err" : "");
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(() => { el.className = ""; }, 2600);
+  }
+
+  function logLine(message) {
+    const el = $("log");
+    const time = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+    el.textContent += `[${time}] ${message}\n`;
+    const lines = el.textContent.split("\n");
+    if (lines.length > 240) el.textContent = lines.slice(-200).join("\n");
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function setStatus(text) { $("status").textContent = text; }
+
+  function updateSaveButton() {
+    const count = state.dirty.size;
+    $("saveBtn").disabled = count === 0 || !state.connected || state.loading;
+    $("saveBtn").textContent = count ? `保存修改 (${count})` : "保存修改";
+  }
+
+  // ---------------------------------------------------------------- BLE
+  function chunkSize() {
+    const mtu = state.mtu && state.mtu > 20 ? state.mtu : 23;
+    return Math.max(20, Math.min(mtu - 3, 480));
+  }
+
+  async function writeBytes(bytes) {
+    const run = async () => {
+      const size = chunkSize();
+      for (let offset = 0; offset < bytes.length; offset += size) {
+        const slice = bytes.slice(offset, offset + size);
+        if (typeof state.rx.writeValueWithResponse === "function") {
+          await state.rx.writeValueWithResponse(slice);
+        } else {
+          await state.rx.writeValue(slice);
+        }
+      }
+    };
+    const task = state.writeChain.then(run, run);
+    state.writeChain = task.catch(() => {});
+    return task;
+  }
+
+  function send(payload, timeoutMs = 20000) {
+    if (!state.connected || !state.rx) return Promise.reject(new Error("设备未连接"));
+    const id = state.nextId++;
+    const packet = Object.assign({}, payload, { id });
+    const bytes = encoder.encode(JSON.stringify(packet) + "\n");
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        state.pending.delete(id);
+        reject(new Error("等待设备响应超时"));
+      }, timeoutMs);
+      state.pending.set(id, { resolve, reject, timer });
+      writeBytes(bytes).catch((error) => {
+        clearTimeout(timer);
+        state.pending.delete(id);
+        reject(error);
+      });
+    });
+  }
+
+  function onNotification(event) {
+    const view = event.target.value;
+    state.rxText += decoder.decode(view, { stream: true });
+    let index;
+    while ((index = state.rxText.indexOf("\n")) >= 0) {
+      const line = state.rxText.slice(0, index).trim();
+      state.rxText = state.rxText.slice(index + 1);
+      if (!line) continue;
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch (error) {
+        logLine("无法解析的响应: " + line.slice(0, 120));
+        continue;
+      }
+      const pending = state.pending.get(message.id);
+      if (!pending) continue;
+      clearTimeout(pending.timer);
+      state.pending.delete(message.id);
+      if (message.ok) pending.resolve(message);
+      else pending.reject(new Error(message.error || "设备返回错误"));
+    }
+  }
+
+  async function disconnect() {
+    for (const [, pending] of state.pending) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error("连接已断开"));
+    }
+    state.pending.clear();
+    if (state.device && state.device.gatt && state.device.gatt.connected) {
+      try { state.device.gatt.disconnect(); } catch (error) { /* ignore */ }
+    }
+    state.connected = false;
+    state.rx = null; state.tx = null; state.service = null; state.server = null;
+    state.rows.clear(); state.keys = []; state.values = {}; state.dirty.clear();
+    $("list").innerHTML = "";
+    $("empty").style.display = "";
+    $("deviceCard").style.display = "none";
+    $("onroadBanner").classList.add("hidden");
+    $("connectBtn").textContent = "连接";
+    $("subtitle").textContent = "未连接 · 读取 / 修改车机参数";
+    $("deviceDot").classList.remove("on");
+    setStatus("未连接");
+    updateSaveButton();
+  }
+
+  async function connect() {
+    if (!("bluetooth" in navigator)) {
+      toast("此浏览器不支持 Web Bluetooth，请用 Android Chrome", true);
+      logLine("navigator.bluetooth 不存在");
+      return;
+    }
+    if (!window.isSecureContext) {
+      toast("需要 HTTPS 才能使用蓝牙，请用 https:// 地址打开", true);
+      return;
+    }
+    $("connectBtn").disabled = true;
+    try {
+      if (state.connected) await disconnect();
+      logLine("请求蓝牙设备…");
+      const device = await navigator.bluetooth.requestDevice({
+        filters: [
+          { services: [SERVICE_UUID] },
+          { namePrefix: "c3xl" },
+        ],
+        optionalServices: [SERVICE_UUID],
+      });
+      state.device = device;
+      device.addEventListener("gattserverdisconnected", () => {
+        logLine("GATT 连接断开");
+        toast("蓝牙连接已断开", true);
+        disconnect();
+      });
+
+      logLine("连接 GATT…");
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(SERVICE_UUID);
+      const rx = await service.getCharacteristic(RX_UUID);
+      const tx = await service.getCharacteristic(TX_UUID);
+
+      logLine("订阅通知…");
+      tx.addEventListener("characteristicvaluechanged", onNotification);
+      await tx.startNotifications();
+
+      state.server = server; state.service = service;
+      state.rx = rx; state.tx = tx;
+      state.connected = true;
+      state.mtu = 23;
+
+      const hello = await send({ cmd: "hello" }, 8000);
+      state.mtu = Number(hello.mtu) || 23;
+      const info = hello.device || {};
+      logLine(`已连接 ${info.name || device.name} serial=${info.serial || "?"} mtu=${state.mtu}`);
+
+      $("connectBtn").textContent = "断开";
+      $("deviceCard").style.display = "";
+      $("deviceDot").classList.add("on");
+      $("deviceName").textContent = info.name || device.name || "c3xl";
+      $("deviceMeta").textContent = `SN ${info.serial || "?"}` + (info.version ? ` · ${info.version}` : "") + ` · MTU ${state.mtu}`;
+      $("subtitle").textContent = "已连接 · 读取 / 修改车机参数";
+      setOnroad(!info.offroad);
+      updateSaveButton();
+      await loadAll();
+    } catch (error) {
+      logLine("连接失败: " + (error && error.message ? error.message : error));
+      toast((error && error.message) || "连接失败", true);
+      await disconnect();
+    } finally {
+      $("connectBtn").disabled = false;
+    }
+  }
+
+  function setOnroad(onroad) {
+    $("onroadBanner").classList.toggle("hidden", !onroad);
+    const badge = $("stateBadge");
+    if (onroad) {
+      badge.textContent = "onroad";
+      badge.className = "badge onroad";
+    } else {
+      badge.textContent = "offroad";
+      badge.className = "badge offroad";
+    }
+  }
+
+  // ---------------------------------------------------------------- load / render
+  async function loadAll() {
+    if (!state.connected) return;
+    state.loading = true;
+    state.dirty.clear();
+    updateSaveButton();
+    $("progress").classList.remove("hidden");
+    $("empty").style.display = "none";
+    setStatus("正在读取设置列表…");
+    try {
+      const list = await send({ cmd: "list" }, 15000);
+      state.keys = list.keys || [];
+      logLine(`设置项 ${state.keys.length} 个`);
+
+      setStatus(`正在读取 ${state.keys.length} 项的值…`);
+      const snapshot = await send({ cmd: "snapshot" }, 60000);
+      state.values = snapshot.values || {};
+      setOnroad(snapshot.offroad === false);
+      renderAll();
+      const writable = state.keys.filter(([, , flags]) => flags & 1).length;
+      setStatus(`已加载 ${state.keys.length} 项 · 可写 ${writable} 项`);
+      logLine(`读取完成: ${Object.keys(state.values).length} 个值`);
+    } catch (error) {
+      logLine("读取失败: " + (error && error.message ? error.message : error));
+      toast("读取失败: " + ((error && error.message) || error), true);
+      setStatus("读取失败");
+    } finally {
+      state.loading = false;
+      $("progress").classList.add("hidden");
+      updateSaveButton();
+    }
+  }
+
+  function valueForInput(type, value) {
+    if (value && typeof value === "object" && "$big" in value) return null;
+    if (type === "BOOL") return Boolean(value);
+    if (type === "INT") return Number.isFinite(value) ? String(Math.trunc(value)) : "0";
+    if (type === "FLOAT") return Number.isFinite(value) ? String(value) : "0";
+    if (type === "JSON") {
+      if (value === null || value === undefined) return "";
+      try { return JSON.stringify(value); } catch (error) { return ""; }
+    }
+    return value === null || value === undefined ? "" : String(value);
+  }
+
+  function makeEditor(key, type, value, writable) {
+    const wrap = document.createElement("div");
+    wrap.className = "editor";
+    const big = value && typeof value === "object" && "$big" in value;
+
+    if (type === "BOOL") {
+      const label = document.createElement("label");
+      label.className = "switch";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = Boolean(value);
+      input.disabled = !writable;
+      input.dataset.key = key;
+      input.dataset.type = type;
+      input.addEventListener("change", () => markDirty(key));
+      const span = document.createElement("span");
+      label.appendChild(input); label.appendChild(span);
+      wrap.appendChild(label);
+      wrap.dataset.input = "bool";
+      return { wrap, input };
+    }
+
+    const input = document.createElement("input");
+    input.dataset.key = key;
+    input.dataset.type = type;
+    if (type === "INT") {
+      input.type = "number";
+      input.step = "1";
+      input.inputMode = "numeric";
+    } else if (type === "FLOAT") {
+      input.type = "number";
+      input.step = "any";
+      input.inputMode = "decimal";
+    } else {
+      input.type = "text";
+      input.autocomplete = "off";
+      input.spellcheck = false;
+    }
+    if (type === "JSON" || type === "STRING") input.classList.add("mono");
+    input.value = big ? "" : valueForInput(type, value);
+    input.disabled = !writable || big;
+    if (big) input.placeholder = `数据过大 (${value.$big} B)`;
+    input.addEventListener("input", () => markDirty(key));
+    wrap.appendChild(input);
+    return { wrap, input };
+  }
+
+  function renderAll() {
+    const list = $("list");
+    list.innerHTML = "";
+    state.rows.clear();
+
+    const fragment = document.createDocumentFragment();
+    for (const [key, type, flags] of state.keys) {
+      const writable = Boolean(flags & 1);
+      const persistent = Boolean(flags & 2);
+      const value = state.values[key];
+
+      const row = document.createElement("div");
+      row.className = "row" + (type === "BOOL" ? " bool" : "");
+      row.dataset.key = key;
+      row.dataset.persistent = persistent ? "1" : "0";
+      row.dataset.name = key.toLowerCase();
+
+      const info = document.createElement("div");
+      info.className = "info";
+      const name = document.createElement("div");
+      name.className = "k";
+      name.textContent = key;
+      const tags = document.createElement("div");
+      tags.className = "tags";
+      const typeTag = document.createElement("span");
+      typeTag.className = "tag";
+      typeTag.textContent = type;
+      tags.appendChild(typeTag);
+      if (!writable) {
+        const ro = document.createElement("span");
+        ro.className = "tag ro";
+        ro.textContent = "只读";
+        tags.appendChild(ro);
+      }
+      info.appendChild(name); info.appendChild(tags);
+
+      const editor = makeEditor(key, type, value, writable);
+      row.appendChild(info);
+      row.appendChild(editor.wrap);
+      fragment.appendChild(row);
+
+      state.rows.set(key, { row, input: editor.input, type, writable, original: value });
+    }
+    list.appendChild(fragment);
+    applyFilter();
+  }
+
+  function readEditor(entry) {
+    const { input, type } = entry;
+    if (type === "BOOL") return input.checked;
+    const text = input.value;
+    if (type === "INT") {
+      const number = Number(text);
+      if (!Number.isInteger(number)) throw new Error(`需要整数: ${text}`);
+      return number;
+    }
+    if (type === "FLOAT") {
+      const number = Number(text);
+      if (!Number.isFinite(number)) throw new Error(`需要数字: ${text}`);
+      return number;
+    }
+    if (type === "JSON") {
+      if (!text.trim()) return null;
+      try {
+        return JSON.parse(text);
+      } catch (error) {
+        throw new Error("JSON 格式不正确");
+      }
+    }
+    return text;
+  }
+
+  function isChanged(entry) {
+    try {
+      return JSON.stringify(readEditor(entry)) !== JSON.stringify(entry.original);
+    } catch (error) {
+      return true;
+    }
+  }
+
+  function markDirty(key) {
+    const entry = state.rows.get(key);
+    if (!entry) return;
+    const changed = entry.writable && isChanged(entry);
+    if (changed) {
+      state.dirty.add(key);
+      entry.row.classList.add("dirty");
+    } else {
+      state.dirty.delete(key);
+      entry.row.classList.remove("dirty");
+    }
+    updateSaveButton();
+  }
+
+  function applyFilter() {
+    const query = $("search").value.trim().toLowerCase();
+    const persistentOnly = $("persistentOnly").checked;
+    let visible = 0;
+    for (const [, entry] of state.rows) {
+      const row = entry.row;
+      let show = true;
+      if (persistentOnly && row.dataset.persistent !== "1") show = false;
+      if (query && !row.dataset.name.includes(query)) show = false;
+      row.style.display = show ? "" : "none";
+      if (show) visible++;
+    }
+    const empty = $("empty");
+    if (state.connected && visible === 0 && state.keys.length) {
+      empty.style.display = "";
+      empty.innerHTML = `<div class="big">🔍</div>没有匹配的设置项`;
+    } else if (state.connected && state.keys.length) {
+      empty.style.display = "none";
+    }
+  }
+
+  async function save() {
+    if (!state.dirty.size) return;
+    const values = {};
+    const failed = [];
+    for (const key of state.dirty) {
+      const entry = state.rows.get(key);
+      if (!entry) continue;
+      try {
+        const value = readEditor(entry);
+        if (value === null && entry.type === "JSON") {
+          failed.push({ key, error: "JSON 不能为空" });
+          continue;
+        }
+        values[key] = value;
+      } catch (error) {
+        failed.push({ key, error: error.message });
+      }
+    }
+    if (failed.length) {
+      toast(failed[0].error + ` (${failed[0].key})`, true);
+      return;
+    }
+    $("saveBtn").disabled = true;
+    setStatus(`正在保存 ${Object.keys(values).length} 项…`);
+    try {
+      const response = await send({ cmd: "set", values }, 30000);
+      let okCount = 0;
+      const errors = [];
+      for (const [key, result] of Object.entries(response.results || {})) {
+        const entry = state.rows.get(key);
+        if (result.ok) {
+          okCount++;
+          state.values[key] = result.value;
+          if (entry) {
+            entry.original = result.value;
+            entry.row.classList.remove("dirty");
+            state.dirty.delete(key);
+          }
+        } else {
+          errors.push(`${key}: ${result.error}`);
+        }
+      }
+      setOnroad(response.offroad === false);
+      updateSaveButton();
+      if (errors.length) {
+        toast(`已保存 ${okCount} 项，${errors.length} 项失败`, true);
+        logLine("保存失败: " + errors.join(" | "));
+      } else {
+        toast(`已保存 ${okCount} 项`);
+      }
+      setStatus(`已保存 ${okCount} 项` + (errors.length ? ` · 失败 ${errors.length} 项` : ""));
+    } catch (error) {
+      toast("保存失败: " + ((error && error.message) || error), true);
+      setStatus("保存失败");
+      logLine("保存异常: " + error);
+    } finally {
+      updateSaveButton();
+    }
+  }
+
+  // ---------------------------------------------------------------- wiring
+  $("connectBtn").addEventListener("click", () => {
+    if (state.connected) {
+      disconnect().then(() => toast("已断开"));
+    } else {
+      connect();
+    }
+  });
+  $("refreshBtn").addEventListener("click", () => {
+    if (!state.connected) { toast("请先连接设备", true); return; }
+    loadAll();
+  });
+  $("saveBtn").addEventListener("click", save);
+  $("search").addEventListener("input", applyFilter);
+  $("persistentOnly").addEventListener("change", applyFilter);
+
+  logLine("页面已加载，等待连接");
+  if (!window.isSecureContext) logLine("警告: 当前不是安全上下文 (HTTPS)，蓝牙不可用");
+  updateSaveButton();
+})();
+</script>
+</body>
+</html>
