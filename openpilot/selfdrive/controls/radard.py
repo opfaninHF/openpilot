@@ -135,12 +135,20 @@ def match_vision_to_track(v_ego: float, lead: capnp._DynamicStructReader, tracks
   dist_sane = abs(track.dRel - offset_vision_dist) < max([(offset_vision_dist)*.25, 5.0])
   track_v = v_ego + track.vRel
   v_diff = abs(track_v - lead.v[0])
+  y_diff = abs(track.yRel + lead.y[0])
+  # Reject off-lane stationary/mismatching roadside clutter while keeping generous lateral tolerance for speed-matched moving cars on curves
+  if abs(track_v) < 2.5 or v_diff >= 6.0:
+    y_sane = y_diff < max(2.0, 0.055 * max(offset_vision_dist, 0.0))
+  else:
+    y_sane = y_diff < max(3.8, 0.09 * max(offset_vision_dist, 0.0))
   vel_sane = (v_diff < 10) or (track_v > 3)
-  # Reject newly-appeared or implausibly slow radar clutter hijacking a confident moving vision lead
-  if lead_prob > 0.7 and lead.v[0] > 8.0 and v_diff >= 10.0:
-    if track.cnt < 3 or v_diff >= 14.0:
+  # Reject stationary roadside clutter or unconfirmed huge speed jump hijacking a confident moving vision lead
+  if lead_prob > 0.7 and lead.v[0] > 5.0:
+    if abs(track_v) < 2.0 and (y_diff > 1.8 or (lead.vStd[0] < 2.0 and v_diff > max(5.0, 4.0 * lead.vStd[0]) and track.cnt < 5)):
       vel_sane = False
-  if dist_sane and vel_sane:
+    elif lead.v[0] > 8.0 and v_diff >= 10.0 and (track.cnt < 3 or v_diff >= 14.0):
+      vel_sane = False
+  if dist_sane and y_sane and vel_sane:
     return track
   else:
     return None
