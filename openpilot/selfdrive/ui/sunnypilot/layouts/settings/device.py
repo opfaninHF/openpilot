@@ -8,7 +8,7 @@ import os
 from openpilot.selfdrive.ui.layouts.settings.device import DeviceLayout
 from openpilot.selfdrive.ui.soundd import read_edge_alert_volume_pct, EDGE_ALERT_VOLUME_PATH
 
-EDGE_VOLUME_PRESETS = (20, 40, 50, 70, 100)
+EDGE_VOLUME_PRESETS = (5, 10, 20, 50, 100)
 
 
 def _write_edge_alert_volume_pct(idx: int) -> None:
@@ -28,7 +28,7 @@ from openpilot.common.hardware import HARDWARE
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.sunnypilot.widgets.list_view import option_item_sp, multiple_button_item_sp, button_item_sp, \
-  dual_button_item_sp, Spacer
+  dual_button_item_sp, toggle_item_sp, Spacer
 from openpilot.system.ui.widgets import DialogResult
 from openpilot.system.ui.widgets.button import ButtonStyle
 from openpilot.system.ui.widgets.confirm_dialog import alert_dialog, ConfirmDialog
@@ -119,12 +119,19 @@ class DeviceLayoutSP(DeviceLayout):
 
     self._alert_volume_buttons = multiple_button_item_sp(
       title=lambda: "报警与提示音量",
-      description=lambda: "调节系统提示音和报警音量（默认 50%，保留最低 20% 安全底限），调节后约 2 秒内生效。",
+      description=lambda: "同步调节扬声器与硬件蜂鸣器音量（5% 极轻 / 20% 柔和 / 50% 默认；紧急报警保留最低底限），约 0.5 秒生效。",
       buttons=[f"{p}%" for p in EDGE_VOLUME_PRESETS],
       selected_index=_read_edge_volume_idx(),
       button_width=155,
       callback=_write_edge_alert_volume_pct,
       inline=False,
+    )
+
+    self._beep_toggle = toggle_item_sp(
+      title=lambda: "硬件蜂鸣器 (Alert Beeper)",
+      description=lambda: "关闭后不再通过主板蜂鸣器（GPIO42）发声，仅用扬声器；开启时将随上方音量联动变轻。",
+      initial_state=ui_state.params.get_bool("BeepEnabled"),
+      param="BeepEnabled",
     )
 
     self._power_buttons = dual_button_item_sp(
@@ -144,6 +151,8 @@ class DeviceLayoutSP(DeviceLayout):
       button_item_sp(lambda: tr("Change Language"), lambda: tr("CHANGE"), callback=self._show_language_dialog),
       LineSeparator(),
       self._alert_volume_buttons,
+      LineSeparator(),
+      self._beep_toggle,
       LineSeparator(),
       self._reset_settings_btn,
       Spacer(10),
