@@ -43,6 +43,24 @@ _ZIGZAG_WAIT_DECEL = 0
 _ZIGZAG_WAIT_ACCEL = 1
 _ZIGZAG_IN_ACCEL = 2
 
+# 锐界初段柔和建压（抹平刚切入减速时的突兀“咯噔”感，紧急场景无条件直通）
+SOFT_BRAKE_ENTRY_UPPER_ACCEL = -0.1
+SOFT_BRAKE_ENTRY_LOWER_ACCEL = -0.9
+SOFT_BRAKE_ENTRY_MIN_JERK = 1.3
+SOFT_BRAKE_ENTRY_MAX_JERK = 3.5
+SOFT_BRAKE_ENTRY_EMERGENCY_ACCEL = -2.5
+SOFT_BRAKE_ENTRY_MIN_DIST_M = 6.0
+SOFT_BRAKE_ENTRY_MIN_TTC_S = 2.5
+
+# 城区接近慢车/静止前车提前收油滑行（仅削减正油门至 0，绝不削弱任何刹车）
+URBAN_COAST_MIN_V_MS = 6.0
+URBAN_COAST_CLOSING_VREL = -1.2
+URBAN_COAST_STOP_MARGIN_M = 6.0
+URBAN_COAST_AREQ_START = 0.45
+URBAN_COAST_AREQ_FULL = 0.75
+URBAN_COAST_TTC_START = 5.0
+URBAN_COAST_TTC_FULL = 3.8
+
 
 def _lead_message_fresh(sm, service: str, now_s: float, max_age_s: float = RADAR_LEAD_MAX_AGE_S) -> bool:
   if sm is None or not sm.valid[service]:
@@ -150,6 +168,54 @@ def apply_creep_compensation(accel: float, v_ego: float) -> float:
   return float(accel)
 
 
+def apply_edge_creep_compensation(accel: float, v_ego: float) -> float:
+  creep_accel = np.interp(v_ego, [1., 3.], [0.6, 0.])
+  creep_accel = np.interp(accel, [-0.35, 0.25], [creep_accel, 0.])
+  accel -= creep_accel
+  return float(accel)
+
+
+def apply_edge_soft_brake_entry(accel: float, raw_accel: float, previous_accel: float,
+                                lead_distance: float | None, lead_v_rel: float | None,
+                                fcw: bool, long_active: bool, standstill: bool) -> float:
+  if not long_active or standstill or fcw or raw_accel <= SOFT_BRAKE_ENTRY_EMERGENCY_ACCEL:
+    return accel
+  if not (math.isfinite(accel) and math.isfinite(previous_accel)):
+    return accel
+  if accel >= previous_accel or previous_accel <= SOFT_BRAKE_ENTRY_LOWER_ACCEL:
+    return accel
+  if lead_distance is not None and lead_v_rel is not None and math.isfinite(lead_distance) and math.isfinite(lead_v_rel):
+    if lead_distance <= SOFT_BRAKE_ENTRY_MIN_DIST_M:
+      return accel
+    closing_speed = max(0.0, -lead_v_rel)
+    if closing_speed > 0.0 and (lead_distance / closing_speed) <= SOFT_BRAKE_ENTRY_MIN_TTC_S:
+      return accel
+  jerk = float(np.interp(
+    previous_accel,
+    [SOFT_BRAKE_ENTRY_LOWER_ACCEL, SOFT_BRAKE_ENTRY_UPPER_ACCEL],
+    [SOFT_BRAKE_ENTRY_MAX_JERK, SOFT_BRAKE_ENTRY_MIN_JERK],
+  ))
+  return float(max(accel, previous_accel - jerk * ACC_CONTROL_DT))
+
+
+def urban_approach_coast_gas(gas: float, v_ego: float, lead) -> float:
+  if gas <= 0.0 or v_ego < URBAN_COAST_MIN_V_MS or lead is None or not lead.present:
+    return gas
+  if not all(math.isfinite(v) for v in (lead.dRel, lead.vRel, lead.vLead, v_ego)):
+    return gas
+  if lead.dRel <= 0.0 or lead.vRel >= URBAN_COAST_CLOSING_VREL or lead.vLead >= v_ego - 1.5:
+    return gas
+  closing_v = -lead.vRel
+  ttc = lead.dRel / closing_v
+  a_req = (closing_v * closing_v) / (2.0 * max(lead.dRel - URBAN_COAST_STOP_MARGIN_M, 1.0))
+  if a_req < URBAN_COAST_AREQ_START and ttc > URBAN_COAST_TTC_START:
+    return gas
+  scale_a = float(np.interp(a_req, [URBAN_COAST_AREQ_START, URBAN_COAST_AREQ_FULL], [1.0, 0.0]))
+  scale_t = float(np.interp(ttc, [URBAN_COAST_TTC_FULL, URBAN_COAST_TTC_START], [0.0, 1.0]))
+  scale = min(scale_a, scale_t)
+  return float(max(0.0, min(gas, gas * scale)))
+
+
 PARAMS_UPDATE_FRAMES = 100
 
 
@@ -237,7 +303,7 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
 
     # send lka msg at 33Hz (before LMC on shared frames so ford.h shadow_curvature is synchronous)
     if (self.frame % CarControllerParams.LKA_STEP) == 0:
-      shadow_curvature = -self.bp_kappa_cmd
+      shadow_curvature = -self.bp_kappa_cmd if lat_active else 0.0
       can_sends.append(fordcan_ext.create_lka_msg(
         self.packer, self.CAN, lat_active, hud_control, True, shadow_curvature
       ))
@@ -255,11 +321,14 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
         # Compensate for engine creep at low speed.
         # Either the ABS does not account for engine creep, or the correction is very slow
         # TODO: verify this applies to EV/hybrid
-        accel = apply_creep_compensation(accel, CS.out.vEgo)
+        accel = apply_edge_creep_compensation(accel, CS.out.vEgo) if self._is_edge else apply_creep_compensation(accel, CS.out.vEgo)
 
         # The stock system has been seen rate limiting the brake accel to 5 m/s^3,
         # however even 3.5 m/s^3 causes some overshoot with a step response.
         accel = max(accel, self.accel - (3.5 * CarControllerParams.ACC_CONTROL_STEP * DT_CTRL))
+      else:
+        accel = 0.0
+        gas = CarControllerParams.INACTIVE_GAS
 
       if self._is_edge:
         if self._edge_sm is not None:
@@ -269,9 +338,16 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
         lead = self._edge_sm['radarState'].leadOne if lead_fresh else None
         pitch = float(CC.orientationNED[1]) if (len(CC.orientationNED) == 3 and math.isfinite(CC.orientationNED[1])) else 0.0
 
-        # 1. 低速舒适缓刹（使用 radarState.leadOne 统一雷达坐标，50Hz 精确 6.0s 窗口）
         lead_d = float(lead.dRel) if (lead is not None and lead.present) else None
         lead_vr = float(lead.vRel) if (lead is not None and lead.present) else None
+
+        # 0. 初段柔和建压（消除从巡航/给油切入减速时的突兀“咯噔”感，紧急制动直通）
+        accel = apply_edge_soft_brake_entry(
+          accel, raw_accel, self.accel, lead_d, lead_vr,
+          fcw_alert, CC.longActive, CS.out.standstill,
+        )
+
+        # 1. 低速舒适缓刹（使用 radarState.leadOne 统一雷达坐标，50Hz 精确 6.0s 窗口）
         (self._low_speed_gentle_brake_active, self._low_speed_zigzag_phase,
          self._low_speed_zigzag_accel_frames, accel) = update_low_speed_gentle_brake(
           accel, raw_accel, self.accel, CS.out.vEgo, lead_d, lead_vr,
@@ -279,7 +355,7 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
           self._low_speed_zigzag_accel_frames, fcw_alert, CC.longActive, CS.out.standstill,
         )
 
-        # 2. 高速智能滑行（独立且带滞回、上坡与接管保护，时距自动联动 A1 4 档设置）
+        # 2. 高速智能滑行 + 城区接近慢车/静止前车提前收油（带滞回、上坡与接管保护）
         if not CC.longActive:
           self._highway_coast_active = False
           self._highway_coast_closing = False
@@ -295,6 +371,8 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
             )
           else:
             self._highway_coast_closing = False
+          if not (CS.out.gasPressed or CS.out.brakePressed):
+            gas = urban_approach_coast_gas(gas, CS.out.vEgo, lead)
 
       accel = float(np.clip(accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX))
       gas = float(np.clip(gas, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX))
