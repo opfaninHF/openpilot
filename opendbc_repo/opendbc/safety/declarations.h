@@ -369,6 +369,13 @@ typedef struct {
   // sunnypilot
   int gas_interceptor_prev;
 
+  // Ford BluePilot 4-signal lateral state (lockstep per-copy safe)
+  int ford_desired_path_angle_last;
+  int ford_desired_path_offset_last;
+  int ford_desired_curvature_rate_last;
+  int ford_bp_shadow_curvature_raw;
+  bool ford_bp_angle_mode_engaged;
+
   // MADS, see sunnypilot/mads.h
   ButtonState mads_button_press;
   MADSState m_mads_state;

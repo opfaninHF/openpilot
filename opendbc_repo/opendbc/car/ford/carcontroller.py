@@ -6,6 +6,10 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.ford import fordcan
 from opendbc.car.ford.edge_tuning import get_edge_t_follow
 from opendbc.car.ford.values import CarControllerParams, FordFlags, CAR
+from opendbc.sunnypilot.car.ford.lateral_base_ext import LateralBaseExt
+from opendbc.sunnypilot.car.ford.lateral_angle_ext import LateralAngleExt
+from opendbc.sunnypilot.car.ford import fordcan_ext
+from openpilot.common.params import Params
 import openpilot.cereal.messaging as messaging
 from opendbc.car.interfaces import CarControllerBase, V_CRUISE_MAX
 
@@ -146,9 +150,15 @@ def apply_creep_compensation(accel: float, v_ego: float) -> float:
   return float(accel)
 
 
-class CarController(CarControllerBase):
+PARAMS_UPDATE_FRAMES = 100
+
+
+class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
   def __init__(self, dbc_names, CP, CP_SP):
-    super().__init__(dbc_names, CP, CP_SP)
+    CarControllerBase.__init__(self, dbc_names, CP, CP_SP)
+    LateralBaseExt.__init__(self, CP, CP_SP)
+    LateralAngleExt.__init__(self, CP, CP_SP)
+    self.params = Params()
     self.packer = CANPacker(dbc_names[Bus.pt])
     self.CAN = fordcan.CanBus(CP)
 
@@ -172,6 +182,10 @@ class CarController(CarControllerBase):
 
   def update(self, CC, CC_SP, CS, now_nanos):
     can_sends = []
+
+    LateralBaseExt.update_sm(self)
+    if (self.frame % PARAMS_UPDATE_FRAMES) == 0:
+      LateralAngleExt.update_angle_params(self, self.params)
 
     actuators = CC.actuators
     hud_control = CC.hudControl
@@ -199,42 +213,36 @@ class CarController(CarControllerBase):
       can_sends.append(fordcan.create_button_msg(self.packer, self.CAN.camera, CS.buttons_stock_values, tja_toggle=True))
 
     ### lateral control ###
-    # send steer msg at 20Hz
+    # send steer msg at 20Hz (compute lateral first, then emit LKA shadow before LMC on shared frames)
+    lat_msg = None
     if (self.frame % CarControllerParams.STEER_STEP) == 0:
-      # Bronco and some other cars consistently overshoot curv requests
-      # Apply some deadzone + smoothing convergence to avoid oscillations
-      if self.CP.carFingerprint in (CAR.FORD_BRONCO_SPORT_MK1, CAR.FORD_F_150_MK14):
-        self.anti_overshoot_curvature_last = anti_overshoot(actuators.curvature, self.anti_overshoot_curvature_last, CS.out.vEgoRaw)
-        apply_curvature = self.anti_overshoot_curvature_last
-      else:
-        apply_curvature = actuators.curvature
+      # 1112 / BluePilot 4-signal angle-primary lateral control, preserving Edge MK2 driver-takeover release
+      lat = LateralAngleExt.update_angle_strategy(self, CC, CS, actuators, self.CP, lat_active_override=lat_active)
+      self.apply_curvature_last = lat.apply_curvature
+      self.lateralUncertainty = lat.lateralUncertainty
 
-      # apply rate limits, curvature error limit, and clip to signal range
-      current_curvature = -CS.out.yawRate / max(CS.out.vEgoRaw, 0.1)
-      # No blending at low speed due to lack of torque wind-up and inaccurate current curvature
-      if CS.out.vEgoRaw > 9:
-        apply_curvature = float(np.clip(apply_curvature, current_curvature - CarControllerParams.CURVATURE_ERROR,
-                                        current_curvature + CarControllerParams.CURVATURE_ERROR))
-      apply_curvature = CarControllerParams.CURVATURE_LIMITS.apply_limits(apply_curvature, self.apply_curvature_last, CS.out.vEgoRaw,
-                                                                          0., lat_active, CarControllerParams.STEER_STEP)
-      self.apply_curvature_last = apply_curvature
-
+      tx_lat_active = lat_active and not (self.angle_human_turn_active or self.angle_stall_blip_active)
       if self.CP.flags & FordFlags.CANFD:
-        # TODO: extended mode
-        # Ford uses four individual signals to dictate how to drive to the car. Curvature alone (limited to 0.02 m^-1)
-        # can actuate the steering for a large portion of any lateral movements. However, in order to get further control on
-        # steer actuation, the other three signals are necessary. Ford controls vehicles differently than most other makes.
-        # A detailed explanation on ford control can be found here:
-        # https://www.f150gen14.com/forum/threads/introducing-bluepilot-a-ford-specific-fork-for-comma3x-openpilot.24241/#post-457706
-        mode = 1 if lat_active else 0
+        mode = 1 if tx_lat_active else 0
         counter = (self.frame // CarControllerParams.STEER_STEP) % 0x10
-        can_sends.append(fordcan.create_lat_ctl2_msg(self.packer, self.CAN, mode, 0., 0., -self.apply_curvature_last, 0., counter))
+        lat_msg = fordcan_ext.create_lat_ctl2_msg(
+          self.packer, self.CAN, mode, lat.ramp_type, lat.precision_type,
+          -lat.path_offset, -lat.path_angle, -lat.apply_curvature, -lat.curvature_rate, counter
+        )
       else:
-        can_sends.append(fordcan.create_lat_ctl_msg(self.packer, self.CAN, lat_active, 0., 0., -self.apply_curvature_last, 0.))
+        lat_msg = fordcan_ext.create_lat_ctl_msg(
+          self.packer, self.CAN, tx_lat_active, lat.ramp_type, lat.precision_type,
+          -lat.path_offset, -lat.path_angle, -lat.apply_curvature, -lat.curvature_rate
+        )
 
-    # send lka msg at 33Hz
+    # send lka msg at 33Hz (before LMC on shared frames so ford.h shadow_curvature is synchronous)
     if (self.frame % CarControllerParams.LKA_STEP) == 0:
-      can_sends.append(fordcan.create_lka_msg(self.packer, self.CAN))
+      shadow_curvature = -self.bp_kappa_cmd
+      can_sends.append(fordcan_ext.create_lka_msg(
+        self.packer, self.CAN, lat_active, hud_control, True, shadow_curvature
+      ))
+    if lat_msg is not None:
+      can_sends.append(lat_msg)
 
     ### longitudinal control ###
     # send acc msg at 50Hz
