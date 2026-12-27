@@ -56,6 +56,9 @@ FCW_IDXS = T_IDXS < 5.0
 T_DIFFS = np.diff(T_IDXS, prepend=[0.])
 COMFORT_BRAKE = 2.5
 STOP_DISTANCE = 5.0
+STOP_DISTANCE_LOW_FACTOR = 0.80  # 温和低速缩放：低速停在 4.0m（比 Kavin 0.65/3.25m 更稳妥），中高速保持 5.0m
+STOP_DISTANCE_LOW_V_MIN = 3.0    # <= 10.8 km/h 使用满额低速缩放 (4.0m)
+STOP_DISTANCE_LOW_V_MAX = 8.0    # >= 28.8 km/h 恢复完整 5.0m（不推迟中高速减速）
 MIN_X_LEAD_FACTOR = 0.5
 
 # model/radar fusion
@@ -87,6 +90,10 @@ def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
 
 def get_stopped_equivalence_factor(v_lead, brake=COMFORT_BRAKE):
   return (v_lead**2) / (2 * brake)
+
+def get_low_speed_stop_offset(v_ego: float) -> float:
+  factor = float(np.interp(v_ego, [STOP_DISTANCE_LOW_V_MIN, STOP_DISTANCE_LOW_V_MAX], [STOP_DISTANCE_LOW_FACTOR, 1.0]))
+  return STOP_DISTANCE * (1.0 - factor)
 
 def get_safe_obstacle_distance(v_ego, t_follow):
   return (v_ego**2) / (2 * COMFORT_BRAKE) + t_follow * v_ego + STOP_DISTANCE
@@ -356,7 +363,8 @@ class LongitudinalMpc:
 
     self.params[:,0] = ACCEL_MIN
     self.params[:,1] = ACCEL_MAX
-    self.params[:,2] = np.min(x_obstacles, axis=1)
+    stop_offset = get_low_speed_stop_offset(float(self.x0[1]))
+    self.params[:,2] = np.min(x_obstacles, axis=1) + stop_offset
     self.params[:,3] = np.copy(self.a_prev)
     self.params[:,4] = t_follow
     self.params[:,5] = LEAD_DANGER_FACTOR

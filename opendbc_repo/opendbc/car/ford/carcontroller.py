@@ -49,8 +49,13 @@ SOFT_BRAKE_ENTRY_LOWER_ACCEL = -0.9
 SOFT_BRAKE_ENTRY_MIN_JERK = 1.3
 SOFT_BRAKE_ENTRY_MAX_JERK = 3.5
 SOFT_BRAKE_ENTRY_EMERGENCY_ACCEL = -2.5
-SOFT_BRAKE_ENTRY_MIN_DIST_M = 6.0
+SOFT_BRAKE_ENTRY_MIN_DIST_M = 2.8
 SOFT_BRAKE_ENTRY_MIN_TTC_S = 2.5
+STOPPING_SOFT_JERK = 0.8
+STOPPING_SOFT_MIN_V_MS = 0.08
+STOPPING_SOFT_MIN_DIST_M = 2.5
+STOPPING_HOLD_LOCK_V_MS = 0.15
+BRAKE_GAS_CUTOFF_ACCEL = -0.05
 
 # 城区接近慢车/静止前车提前收油滑行（仅削减正油门至 0，绝不削弱任何刹车）
 URBAN_COAST_MIN_V_MS = 6.0
@@ -374,6 +379,16 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
           if not (CS.out.gasPressed or CS.out.brakePressed):
             gas = urban_approach_coast_gas(gas, CS.out.vEgo, lead)
 
+        # 3. stopping 阶段未完全停稳时柔和建压（避免 1km/h 刹停瞬间刹车暴涨 4 倍）
+        if (CC.longActive and CC.actuators.longControlState == LongCtrlState.stopping and
+            not CS.out.standstill and CS.out.vEgo > STOPPING_SOFT_MIN_V_MS and
+            not fcw_alert and (lead_d is None or lead_d > STOPPING_SOFT_MIN_DIST_M)):
+          accel = max(accel, self.accel - STOPPING_SOFT_JERK * ACC_CONTROL_DT)
+
+        # 4. 明确减速时提前彻底松油（消除 gas 过 -0.5 门限时的阶跃顿挫与油刹拉扯）
+        if CC.longActive and raw_accel < BRAKE_GAS_CUTOFF_ACCEL:
+          gas = CarControllerParams.INACTIVE_GAS
+
       accel = float(np.clip(accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX))
       gas = float(np.clip(gas, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX))
 
@@ -393,6 +408,8 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
         self.brake_request = True
 
       stopping = CC.actuators.longControlState == LongCtrlState.stopping
+      if self._is_edge:
+        stopping = stopping and (CS.out.standstill or CS.out.vEgo < STOPPING_HOLD_LOCK_V_MS)
       # TODO: look into using the actuators packet to send the desired speed
       can_sends.append(fordcan.create_acc_msg(self.packer, self.CAN, CC.longActive, gas, accel, stopping, self.brake_request, v_ego_kph=V_CRUISE_MAX))
 
