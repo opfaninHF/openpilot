@@ -66,6 +66,59 @@ URBAN_COAST_AREQ_FULL = 0.75
 URBAN_COAST_TTC_START = 5.0
 URBAN_COAST_TTC_FULL = 3.8
 
+# 锐界 ABS/ESP 液压泵随速静音滑行死区与滞回退出（紧急/低速/驻车无条件兜底）
+EDGE_BRAKE_ENTER_LOW_V_MS = 4.0       # <= 14.4 km/h 保持高灵敏（应对 8AT 怠速蠕行）
+EDGE_BRAKE_ENTER_HIGH_V_MS = 10.0     # >= 36.0 km/h 充分允许松油静音滑行
+EDGE_BRAKE_ENTER_LOW_ACCEL = -0.05    # 低速唤醒门槛 (m/s^2)
+EDGE_BRAKE_ENTER_HIGH_ACCEL = -0.30   # 中高速唤醒门槛 (m/s^2)
+EDGE_BRAKE_EXIT_ACCEL = 0.08          # 常规退出滞回门槛 (m/s^2，原版 0.30 过宽导致持续嗡嗡拖尾)
+EDGE_BRAKE_HOLD_EXIT_ACCEL = 0.30     # stopping/standstill 上坡驻车防溜退出门槛
+EDGE_BRAKE_URGENT_DIST_M = 8.0        # 近距离前车立刻唤醒阈值 (m)
+EDGE_BRAKE_URGENT_TTC_S = 3.0         # 快速逼近 TTC 立刻唤醒阈值 (s)
+EDGE_BRAKE_URGENT_ACCEL = -0.8        # 中强减速请求立刻唤醒阈值 (m/s^2)
+
+
+def update_edge_brake_request(prev_brake_request: bool, accel: float, accel_pitch_comp: float,
+                              raw_accel: float, v_ego: float, long_active: bool,
+                              stopping_state: bool, standstill: bool, fcw: bool,
+                              lead_d: float | None, lead_vr: float | None) -> bool:
+  if not long_active:
+    return False
+
+  # 1. 紧急/近距/刹停/驻车安全兜底：无条件使用 0.0 门槛立刻唤醒 ABS
+  urgent = stopping_state or standstill or fcw or (raw_accel <= EDGE_BRAKE_URGENT_ACCEL)
+  if not urgent and lead_d is not None and math.isfinite(lead_d):
+    if lead_d <= EDGE_BRAKE_URGENT_DIST_M:
+      urgent = True
+    elif lead_vr is not None and math.isfinite(lead_vr) and lead_vr < 0.0:
+      if (lead_d / (-lead_vr)) <= EDGE_BRAKE_URGENT_TTC_S:
+        urgent = True
+
+  # 2. 驻车/刹停状态防溜保护：只要实际请求负加速度且未达到明确起步阈值，绝不释放 ABS
+  if stopping_state or standstill:
+    if accel < 0.0:
+      return True
+    if accel_pitch_comp > EDGE_BRAKE_HOLD_EXIT_ACCEL:
+      return False
+    return prev_brake_request
+
+  # 3. 常规行进间：收紧退出滞回 + 随车速自适应唤醒门槛
+  if accel_pitch_comp > EDGE_BRAKE_EXIT_ACCEL:
+    return False
+
+  if urgent:
+    enter_thresh = 0.0
+  else:
+    enter_thresh = float(np.interp(
+      v_ego,
+      [EDGE_BRAKE_ENTER_LOW_V_MS, EDGE_BRAKE_ENTER_HIGH_V_MS],
+      [EDGE_BRAKE_ENTER_LOW_ACCEL, EDGE_BRAKE_ENTER_HIGH_ACCEL],
+    ))
+
+  if accel_pitch_comp < enter_thresh:
+    return True
+  return prev_brake_request
+
 
 def _lead_message_fresh(sm, service: str, now_s: float, max_age_s: float = RADAR_LEAD_MAX_AGE_S) -> bool:
   if sm is None or not sm.valid[service]:
@@ -321,6 +374,8 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
       raw_accel = actuators.accel
       accel = raw_accel
       gas = raw_accel
+      lead_d = None
+      lead_vr = None
 
       if CC.longActive:
         # Compensate for engine creep at low speed.
@@ -398,16 +453,24 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
 
       # PCM applies pitch compensation to gas/accel, but we need to compensate for the brake/pre-charge bits
       accel_due_to_pitch = 0.0
-      if len(CC.orientationNED) == 3:
+      if len(CC.orientationNED) == 3 and math.isfinite(CC.orientationNED[1]):
         accel_due_to_pitch = math.sin(CC.orientationNED[1]) * ACCELERATION_DUE_TO_GRAVITY
 
       accel_pitch_compensated = accel + accel_due_to_pitch
-      if accel_pitch_compensated > 0.3 or not CC.longActive:
-        self.brake_request = False
-      elif accel_pitch_compensated < 0.0:
-        self.brake_request = True
+      stopping_state = CC.actuators.longControlState == LongCtrlState.stopping
+      if self._is_edge:
+        self.brake_request = update_edge_brake_request(
+          self.brake_request, accel, accel_pitch_compensated, raw_accel,
+          CS.out.vEgo, CC.longActive, stopping_state, CS.out.standstill,
+          fcw_alert, lead_d, lead_vr,
+        )
+      else:
+        if accel_pitch_compensated > 0.3 or not CC.longActive:
+          self.brake_request = False
+        elif accel_pitch_compensated < 0.0:
+          self.brake_request = True
 
-      stopping = CC.actuators.longControlState == LongCtrlState.stopping
+      stopping = stopping_state
       if self._is_edge:
         stopping = stopping and (CS.out.standstill or CS.out.vEgo < STOPPING_HOLD_LOCK_V_MS)
       # TODO: look into using the actuators packet to send the desired speed
