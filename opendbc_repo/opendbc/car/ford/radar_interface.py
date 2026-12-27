@@ -95,6 +95,7 @@ class RadarInterface(RadarInterfaceBase):
 
     self.points: list[list[float]] = []
     self.clusters: list[Cluster] = []
+    self.mrr_track_age: dict[int, int] = {}
 
     self.radar = DBC[CP.carFingerprint].get(Bus.radar)
     self.scan_index_invalid_cnt = 0
@@ -166,6 +167,7 @@ class RadarInterface(RadarInterfaceBase):
       self.pts.clear()
       self.points.clear()
       self.clusters.clear()
+      self.mrr_track_age.clear()
       ret.errors.radarUnavailableTemporary = True
       return True
 
@@ -225,8 +227,13 @@ class RadarInterface(RadarInterfaceBase):
         points_by_track_id[self.track_id].append(self.points[idx])
         self.track_id += 1
 
+    new_ages: dict[int, int] = {}
     self.clusters = []
-    for idx, (track_id, pts) in enumerate(points_by_track_id.items()):
+    pub_idx = 0
+    for track_id, pts in points_by_track_id.items():
+      age = self.mrr_track_age.get(track_id, 0) + 1
+      new_ages[track_id] = age
+
       dRel = [p[0] for p in pts]
       min_dRel = min(dRel)
       dRel = sum(dRel) / len(dRel)
@@ -240,15 +247,22 @@ class RadarInterface(RadarInterfaceBase):
       # FIXME: creating capnp RadarPoint and accessing attributes are both expensive, so we store a dataclass and reuse the RadarPoint
       self.clusters.append(Cluster(dRel=dRel, yRel=yRel, vRel=vRel, trackId=track_id))
 
-      if idx not in self.pts:
-        self.pts[idx] = structs.RadarData.RadarPoint()
+      # Require >= 2 consecutive scan cycles before publishing to radard to suppress single-frame MRR clutter
+      if age < 2:
+        continue
 
-      self.pts[idx].dRel = min_dRel
-      self.pts[idx].yRel = yRel
-      self.pts[idx].vRel = vRel
-      self.pts[idx].trackId = track_id
+      if pub_idx not in self.pts:
+        self.pts[pub_idx] = structs.RadarData.RadarPoint()
 
-    for idx in range(len(points_by_track_id), len(self.pts)):
+      self.pts[pub_idx].dRel = min_dRel
+      self.pts[pub_idx].yRel = yRel
+      self.pts[pub_idx].vRel = vRel
+      self.pts[pub_idx].trackId = track_id
+      pub_idx += 1
+
+    self.mrr_track_age = new_ages
+
+    for idx in range(pub_idx, len(self.pts)):
       del self.pts[idx]
 
     self.points = []

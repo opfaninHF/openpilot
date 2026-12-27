@@ -114,13 +114,16 @@ def laplacian_pdf(x: float, mu: float, b: float):
   return math.exp(-abs(x-mu)/b)
 
 
-def match_vision_to_track(v_ego: float, lead: capnp._DynamicStructReader, tracks: dict[int, Track]):
+def match_vision_to_track(v_ego: float, lead: capnp._DynamicStructReader, tracks: dict[int, Track], lead_prob: float = 0.0):
   offset_vision_dist = lead.x[0] - RADAR_TO_CAMERA
+  # Clamp saturated model stds so distance/velocity still discriminate tracks instead of collapsing to pure yRel
+  x_std = min(max(lead.xStd[0], 1.0), 15.0)
+  v_std = min(max(lead.vStd[0], 1.0), 8.0)
 
   def prob(c):
-    prob_d = laplacian_pdf(c.dRel, offset_vision_dist, lead.xStd[0])
+    prob_d = laplacian_pdf(c.dRel, offset_vision_dist, x_std)
     prob_y = laplacian_pdf(c.yRel, -lead.y[0], lead.yStd[0])
-    prob_v = laplacian_pdf(c.vRel + v_ego, lead.v[0], lead.vStd[0])
+    prob_v = laplacian_pdf(c.vRel + v_ego, lead.v[0], v_std)
 
     # This isn't exactly right, but it's a good heuristic
     return prob_d * prob_y * prob_v
@@ -130,7 +133,13 @@ def match_vision_to_track(v_ego: float, lead: capnp._DynamicStructReader, tracks
   # if no 'sane' match is found return -1
   # stationary radar points can be false positives
   dist_sane = abs(track.dRel - offset_vision_dist) < max([(offset_vision_dist)*.25, 5.0])
-  vel_sane = (abs(track.vRel + v_ego - lead.v[0]) < 10) or (v_ego + track.vRel > 3)
+  track_v = v_ego + track.vRel
+  v_diff = abs(track_v - lead.v[0])
+  vel_sane = (v_diff < 10) or (track_v > 3)
+  # Reject newly-appeared or implausibly slow radar clutter hijacking a confident moving vision lead
+  if lead_prob > 0.7 and lead.v[0] > 8.0 and v_diff >= 10.0:
+    if track.cnt < 3 or v_diff >= 14.0:
+      vel_sane = False
   if dist_sane and vel_sane:
     return track
   else:
@@ -159,7 +168,7 @@ def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capn
              low_speed_override: bool = True) -> dict[str, Any]:
   # Determine leads, this is where the essential logic happens
   if len(tracks) > 0 and ready and lead_prob > .5:
-    track = match_vision_to_track(v_ego, lead_msg, tracks)
+    track = match_vision_to_track(v_ego, lead_msg, tracks, lead_prob)
   else:
     track = None
 

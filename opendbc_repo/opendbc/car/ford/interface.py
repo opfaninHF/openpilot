@@ -56,9 +56,7 @@ class CarInterface(CarInterfaceBase):
       ret.safetyConfigs[-1].safetyParam |= FordSafetyFlags.LONG_CONTROL.value
       ret.openpilotLongitudinalControl = True
 
-    if ret.flags & FordFlags.ALT_STEER_ANGLE:
-      # Edge MK2 has RCM Yaw_Data_FD1 counter increments of 5 instead of 1
-      ret.safetyConfigs[-1].safetyParam |= FordSafetyFlags.YAW_COUNTER_STEP_5.value
+    # 2021 CN Edge MK2 has Yaw_Data_FD1 counter increments of 1
 
     if ret.flags & FordFlags.CANFD:
       ret.safetyConfigs[-1].safetyParam |= FordSafetyFlags.CANFD.value
