@@ -4,7 +4,24 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import os
 from openpilot.selfdrive.ui.layouts.settings.device import DeviceLayout
+from openpilot.selfdrive.ui.soundd import read_edge_alert_volume_pct, EDGE_ALERT_VOLUME_PATH
+
+EDGE_VOLUME_PRESETS = (20, 40, 50, 70, 100)
+
+
+def _write_edge_alert_volume_pct(idx: int) -> None:
+  pct = EDGE_VOLUME_PRESETS[int(idx) % len(EDGE_VOLUME_PRESETS)]
+  tmp = EDGE_ALERT_VOLUME_PATH + ".tmp"
+  with open(tmp, "w", encoding="utf-8") as f:
+    f.write(str(pct))
+  os.replace(tmp, EDGE_ALERT_VOLUME_PATH)
+
+
+def _read_edge_volume_idx() -> int:
+  pct = read_edge_alert_volume_pct()
+  return min(range(len(EDGE_VOLUME_PRESETS)), key=lambda i: abs(EDGE_VOLUME_PRESETS[i] - pct))
 from openpilot.selfdrive.ui.onroad.cabin_camera_dialog import CabinCameraDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.common.hardware import HARDWARE
@@ -100,6 +117,16 @@ class DeviceLayoutSP(DeviceLayout):
       callback=self._reset_settings,
     )
 
+    self._alert_volume_buttons = multiple_button_item_sp(
+      title=lambda: "报警与提示音量",
+      description=lambda: "调节系统提示音和报警音量（默认 50%，保留最低 20% 安全底限），调节后约 2 秒内生效。",
+      buttons=[f"{p}%" for p in EDGE_VOLUME_PRESETS],
+      selected_index=_read_edge_volume_idx(),
+      button_width=155,
+      callback=_write_edge_alert_volume_pct,
+      inline=False,
+    )
+
     self._power_buttons = dual_button_item_sp(
       left_text=lambda: tr("Reboot"),
       right_text=lambda: tr("Power Off"),
@@ -115,6 +142,8 @@ class DeviceLayoutSP(DeviceLayout):
       self._reset_calib_btn,
       LineSeparator(),
       button_item_sp(lambda: tr("Change Language"), lambda: tr("CHANGE"), callback=self._show_language_dialog),
+      LineSeparator(),
+      self._alert_volume_buttons,
       LineSeparator(),
       self._reset_settings_btn,
       Spacer(10),
@@ -200,6 +229,8 @@ class DeviceLayoutSP(DeviceLayout):
 
     # Quiet Mode button
     self._quiet_mode_and_dcam.action_item.left_button.set_button_style(ButtonStyle.PRIMARY if ui_state.params.get_bool("QuietMode") else ButtonStyle.NORMAL)
+
+    self._alert_volume_buttons.action_item.set_selected_button(_read_edge_volume_idx())
 
     # Offroad only buttons
     self._quiet_mode_and_dcam.action_item.right_button.set_enabled(ui_state.is_offroad())

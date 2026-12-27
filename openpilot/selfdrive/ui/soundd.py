@@ -16,6 +16,27 @@ from openpilot.common.hardware import HARDWARE
 
 from openpilot.sunnypilot.selfdrive.ui.quiet_mode import QuietMode
 
+import os
+
+EDGE_ALERT_VOLUME_PATH = "/data/params/edge_alert_volume"
+EDGE_ALERT_VOLUME_DEFAULT_PCT = 50
+EDGE_ALERT_VOLUME_MIN_PCT = 20
+EDGE_ALERT_VOLUME_MAX_PCT = 100
+
+
+def read_edge_alert_volume_pct() -> int:
+  try:
+    with open(EDGE_ALERT_VOLUME_PATH, "r", encoding="utf-8") as f:
+      pct = int(f.read().strip())
+      return max(EDGE_ALERT_VOLUME_MIN_PCT, min(EDGE_ALERT_VOLUME_MAX_PCT, pct))
+  except (OSError, ValueError):
+    return EDGE_ALERT_VOLUME_DEFAULT_PCT
+
+
+def read_edge_alert_volume_scale() -> float:
+  return read_edge_alert_volume_pct() / 100.0
+
+
 SAMPLE_RATE = 48000
 SAMPLE_BUFFER = 4096 # (approx 100ms)
 MAX_VOLUME = 1.0
@@ -78,6 +99,7 @@ class Soundd(QuietMode):
 
     self.current_alert = AudibleAlert.none
     self.current_volume = MIN_VOLUME
+    self.volume_scale = read_edge_alert_volume_scale()
     self.current_sound_frame = 0
 
     self.ramp_start_volume = MIN_VOLUME
@@ -128,7 +150,7 @@ class Soundd(QuietMode):
           self.pending_stop = False
           break
 
-    return ret * self.current_volume
+    return ret * (self.current_volume * self.volume_scale)
 
   def callback(self, data_out: np.ndarray, frames: int, time, status) -> None:
     if status:
@@ -190,6 +212,8 @@ class Soundd(QuietMode):
         sm.update(0)
 
         self.load_param()
+        if self._frame % 50 == 0:
+          self.volume_scale = read_edge_alert_volume_scale()
 
         # freeze volume during alerts to avoid mic feedback increasing volume
         if sm.updated['soundPressure']:
