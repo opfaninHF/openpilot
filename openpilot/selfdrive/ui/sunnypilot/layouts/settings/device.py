@@ -7,6 +7,16 @@ See the LICENSE.md file in the root directory for more details.
 import os
 from openpilot.selfdrive.ui.layouts.settings.device import DeviceLayout
 from openpilot.selfdrive.ui.soundd import read_edge_alert_volume_pct, EDGE_ALERT_VOLUME_PATH
+from openpilot.selfdrive.ui.onroad.cabin_camera_dialog import CabinCameraDialog
+from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.common.hardware import HARDWARE
+from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.sunnypilot.widgets.list_view import option_item_sp, multiple_button_item_sp, button_item_sp, \
+  dual_button_item_sp, toggle_item_sp, Spacer
+from openpilot.system.ui.widgets import DialogResult
+from openpilot.system.ui.widgets.button import ButtonStyle
+from openpilot.system.ui.widgets.confirm_dialog import alert_dialog, ConfirmDialog
 
 EDGE_VOLUME_PRESETS = (5, 10, 20, 50, 100)
 
@@ -22,16 +32,6 @@ def _write_edge_alert_volume_pct(idx: int) -> None:
 def _read_edge_volume_idx() -> int:
   pct = read_edge_alert_volume_pct()
   return min(range(len(EDGE_VOLUME_PRESETS)), key=lambda i: abs(EDGE_VOLUME_PRESETS[i] - pct))
-from openpilot.selfdrive.ui.onroad.cabin_camera_dialog import CabinCameraDialog
-from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.common.hardware import HARDWARE
-from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.lib.multilang import tr
-from openpilot.system.ui.sunnypilot.widgets.list_view import option_item_sp, multiple_button_item_sp, button_item_sp, \
-  dual_button_item_sp, toggle_item_sp, Spacer
-from openpilot.system.ui.widgets import DialogResult
-from openpilot.system.ui.widgets.button import ButtonStyle
-from openpilot.system.ui.widgets.confirm_dialog import alert_dialog, ConfirmDialog
 from openpilot.system.ui.widgets.list_view import text_item
 from openpilot.system.ui.widgets.scroller_tici import LineSeparator
 

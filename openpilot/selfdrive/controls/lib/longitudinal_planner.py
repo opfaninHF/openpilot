@@ -25,15 +25,20 @@ A_FORCE_DECEL_MIN = -1.2  # unresponsive driver, soft disable
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
 # 锐界接近静止/慢车恒定匀减速引导（雷达+视觉双重确认，提前温柔线性减速，告别临近突刹）
-EDGE_APPROACH_MIN_V_MS = 5.0          # >= 18 km/h 启用
-EDGE_APPROACH_MIN_DIST_M = 10.0       # 近距完全交由 MPC/E2E
+EDGE_APPROACH_MIN_V_MS = 5.0          # >= 18 km/h 切入
+EDGE_APPROACH_HOLD_MIN_V_MS = 3.0     # 已切入后平滑保持至 10.8 km/h，避免中途突松
+EDGE_APPROACH_MIN_DIST_M = 10.0       # 切入最小距离 (m)
+EDGE_APPROACH_HOLD_MIN_DIST_M = 6.0   # 已切入后平滑保持至 6.0m 再交接 MPC/E2E，消除 10m 台阶
 EDGE_APPROACH_MAX_DIST_M = 85.0
 EDGE_APPROACH_CLOSING_VREL = -1.5     # 明确拉近 (> 5.4 km/h 速差)
+EDGE_APPROACH_HOLD_VREL = -0.6        # 已切入后的滞回退出相对速度阈值
 EDGE_APPROACH_MIN_MODEL_PROB = 0.50   # 视觉同步确认本车道前车，防旁车道误触
 EDGE_APPROACH_CONFIRM_FRAMES = 3      # 0.15s 连续确认
 EDGE_APPROACH_START_DECEL = -0.45     # 物理匀减速度达到 -0.45 m/s^2 开始提前线性引导
+EDGE_APPROACH_HOLD_DECEL = -0.35      # 已切入后的滞回维持阈值
 EDGE_APPROACH_MAX_DECEL = -1.35       # 引导上限保持舒适匀速区间（更强减速交由 MPC/E2E）
 EDGE_APPROACH_JERK = 0.65             # 极柔和切入斜率 (m/s^3)
+EDGE_APPROACH_RELEASE_JERK = 1.20     # 双向平滑松刹斜率 (m/s^3)，防绿灯前车起步或近距交接时瞬间弹回
 
 # 锐界低速视觉 shouldStop 防抖（移植自 1112：防单帧抖动误刹停）
 EDGE_E2E_STOP_CONFIRM_S = 0.20
@@ -69,6 +74,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.j_desired_trajectory = np.zeros(CONTROL_N)
     self._is_edge = CP.carFingerprint == 'FORD_EDGE_MK2'
     self._edge_approach_frames = 0
+    self._edge_approach_active = False
     self._edge_approach_accel = 0.0
     self._edge_e2e_stop_frames = 0
 
@@ -91,38 +97,63 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     return self._edge_e2e_stop_frames >= confirm_frames
 
   def _edge_constant_decel_approach(self, v_ego: float, lead, cur_a_target: float, reset_state: bool) -> float:
-    if reset_state or not self._is_edge or not self.CP.openpilotLongitudinalControl or lead is None:
+    if reset_state or not self._is_edge or not self.CP.openpilotLongitudinalControl:
       self._edge_approach_frames = 0
+      self._edge_approach_active = False
       self._edge_approach_accel = cur_a_target
       return cur_a_target
+
+    min_v = EDGE_APPROACH_HOLD_MIN_V_MS if self._edge_approach_active else EDGE_APPROACH_MIN_V_MS
+    min_d = EDGE_APPROACH_HOLD_MIN_DIST_M if self._edge_approach_active else EDGE_APPROACH_MIN_DIST_M
+    max_vrel = EDGE_APPROACH_HOLD_VREL if self._edge_approach_active else EDGE_APPROACH_CLOSING_VREL
+    start_a = EDGE_APPROACH_HOLD_DECEL if self._edge_approach_active else EDGE_APPROACH_START_DECEL
+
     valid_lead = (
-      lead.present and lead.radar and
+      lead is not None and lead.present and lead.radar and
       np.isfinite(lead.dRel) and np.isfinite(lead.vRel) and np.isfinite(lead.vLead) and
       float(lead.modelProb) >= EDGE_APPROACH_MIN_MODEL_PROB and
-      v_ego >= EDGE_APPROACH_MIN_V_MS and
-      EDGE_APPROACH_MIN_DIST_M <= float(lead.dRel) <= EDGE_APPROACH_MAX_DIST_M and
-      float(lead.vRel) < EDGE_APPROACH_CLOSING_VREL
+      v_ego >= min_v and
+      min_d <= float(lead.dRel) <= EDGE_APPROACH_MAX_DIST_M and
+      float(lead.vRel) < max_vrel
     )
-    if not valid_lead:
+
+    a_const = 0.0
+    if valid_lead:
+      d_target = 4.8 + 0.55 * max(float(lead.vLead), 0.0)
+      room = max(float(lead.dRel) - d_target, 2.0)
+      closing = max(0.0, -float(lead.vRel))
+      a_const = -(closing * closing) / (2.0 * room)
+
+    if not valid_lead or a_const > start_a:
       self._edge_approach_frames = 0
+      if self._edge_approach_active:
+        # 双向平滑释放：按 1.2 m/s^3 温柔回归 cur_a_target，绝不单帧松刹前窜
+        released = self._edge_approach_accel + EDGE_APPROACH_RELEASE_JERK * self.dt
+        if released >= cur_a_target:
+          self._edge_approach_active = False
+          self._edge_approach_accel = cur_a_target
+          return cur_a_target
+        self._edge_approach_accel = released
+        return min(cur_a_target, released)
       self._edge_approach_accel = cur_a_target
       return cur_a_target
-    d_target = 4.8 + 0.55 * max(float(lead.vLead), 0.0)
-    room = max(float(lead.dRel) - d_target, 2.0)
-    closing = max(0.0, -float(lead.vRel))
-    a_const = -(closing * closing) / (2.0 * room)
-    if a_const > EDGE_APPROACH_START_DECEL:
-      self._edge_approach_frames = 0
+
+    if not self._edge_approach_active:
+      self._edge_approach_frames = min(self._edge_approach_frames + 1, EDGE_APPROACH_CONFIRM_FRAMES)
+      if self._edge_approach_frames < EDGE_APPROACH_CONFIRM_FRAMES:
+        self._edge_approach_accel = cur_a_target
+        return cur_a_target
+      self._edge_approach_active = True
       self._edge_approach_accel = cur_a_target
-      return cur_a_target
-    self._edge_approach_frames = min(self._edge_approach_frames + 1, EDGE_APPROACH_CONFIRM_FRAMES)
-    if self._edge_approach_frames < EDGE_APPROACH_CONFIRM_FRAMES:
-      self._edge_approach_accel = cur_a_target
-      return cur_a_target
-    desired_const = float(np.clip(a_const, EDGE_APPROACH_MAX_DECEL, EDGE_APPROACH_START_DECEL))
-    # 从当前规划减速度以极柔和斜率 (0.65 m/s^3) 线性平滑向理想恒定减速度过渡
-    anchor = min(self._edge_approach_accel, cur_a_target)
-    shaped = max(desired_const, anchor - EDGE_APPROACH_JERK * self.dt)
+
+    desired_const = float(np.clip(a_const, EDGE_APPROACH_MAX_DECEL, start_a))
+    # 双向斜率平滑跟踪：加深 0.65 m/s^3，放松 1.20 m/s^3；更强刹车仍由 min(cur_a_target, ...) 零延迟直通
+    prev_a = self._edge_approach_accel
+    shaped = float(np.clip(
+      desired_const,
+      prev_a - EDGE_APPROACH_JERK * self.dt,
+      prev_a + EDGE_APPROACH_RELEASE_JERK * self.dt,
+    ))
     self._edge_approach_accel = shaped
     return min(cur_a_target, shaped)
 

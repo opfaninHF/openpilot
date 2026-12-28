@@ -10,7 +10,6 @@ from opendbc.sunnypilot.car.ford.lateral_base_ext import LateralBaseExt
 from opendbc.sunnypilot.car.ford.lateral_angle_ext import LateralAngleExt
 from opendbc.sunnypilot.car.ford import fordcan_ext
 from openpilot.common.params import Params
-import openpilot.cereal.messaging as messaging
 from opendbc.car.interfaces import CarControllerBase, V_CRUISE_MAX
 
 LongCtrlState = structs.CarControl.Actuators.LongControlState
@@ -322,7 +321,6 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
     self.lead_distance_bars_last = None
     self.distance_bar_frame = 0
     self._is_edge = CP.carFingerprint == CAR.FORD_EDGE_MK2
-    self._edge_sm = messaging.SubMaster(['radarState']) if self._is_edge else None
     self._highway_coast_active = False
     self._highway_coast_closing = False
     self._low_speed_gentle_brake_active = False
@@ -386,9 +384,10 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
 
     # send lka msg at 33Hz (before LMC on shared frames so ford.h shadow_curvature is synchronous)
     if (self.frame % CarControllerParams.LKA_STEP) == 0:
-      shadow_curvature = -self.bp_kappa_cmd if lat_active else 0.0
+      lka_lat_active = lat_active and not (self.angle_human_turn_active or self.angle_stall_blip_active)
+      shadow_curvature = -self.bp_kappa_cmd if lka_lat_active else 0.0
       can_sends.append(fordcan_ext.create_lka_msg(
-        self.packer, self.CAN, lat_active, hud_control, True, shadow_curvature
+        self.packer, self.CAN, lka_lat_active, hud_control, True, shadow_curvature
       ))
     if lat_msg is not None:
       can_sends.append(lat_msg)
@@ -416,12 +415,9 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
         gas = CarControllerParams.INACTIVE_GAS
 
       if self._is_edge:
-        if self._edge_sm is not None:
-          self._edge_sm.update(0)
         now_s = now_nanos * 1e-9
-        lead_fresh = _lead_message_fresh(self._edge_sm, 'radarState', now_s)
-        lead = self._edge_sm['radarState'].leadOne if lead_fresh else None
-        pitch = float(CC.orientationNED[1]) if (len(CC.orientationNED) == 3 and math.isfinite(CC.orientationNED[1])) else 0.0
+        lead_fresh = _lead_message_fresh(self.sm, 'radarState', now_s)
+        lead = self.sm['radarState'].leadOne if lead_fresh else None
 
         lead_d = float(lead.dRel) if (lead is not None and lead.present) else None
         lead_vr = float(lead.vRel) if (lead is not None and lead.present) else None
