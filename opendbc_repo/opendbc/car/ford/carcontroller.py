@@ -53,7 +53,7 @@ SOFT_BRAKE_ENTRY_MIN_TTC_S = 2.5
 STOPPING_SOFT_JERK = 0.8
 STOPPING_SOFT_MIN_V_MS = 0.08
 STOPPING_SOFT_MIN_DIST_M = 2.5
-STOPPING_HOLD_LOCK_V_MS = 0.15
+STOPPING_HOLD_LOCK_V_MS = 0.30
 BRAKE_GAS_CUTOFF_ACCEL = -0.05
 
 # 城区接近慢车/静止前车提前收油滑行（仅削减正油门至 0，绝不削弱任何刹车）
@@ -100,8 +100,10 @@ def update_edge_brake_and_precharge(prev_brake: bool, prev_precharge: bool, acce
   if not long_active:
     return False, False
 
-  # 1. 驻车/刹停防溜保护：基于纯 accel 判断，不受虚假上坡偏置影响
-  if stopping_state or standstill:
+  # 1. 驻车/刹停防溜保护：stopping 状态无条件保持刹车与预充压，彻底防止临停松刹前窜越线
+  if stopping_state:
+    return True, True
+  if standstill:
     if accel < 0.0:
       return True, True
     if accel > 0.15:
@@ -245,10 +247,12 @@ def apply_creep_compensation(accel: float, v_ego: float) -> float:
   return float(accel)
 
 
-def apply_edge_creep_compensation(accel: float, v_ego: float, standstill: bool = False) -> float:
-  # 行进间将蠕行补偿峰值从 0.60 降到 0.30，彻底消除低速跟车过刹与点头；完全停稳驻车时保留 0.60 防溜
+def apply_edge_creep_compensation(accel: float, v_ego: float, standstill: bool = False, stopping: bool = False) -> float:
+  # 行进间将蠕行补偿峰值控制在 0.30 消除低速点头；临停(stopping)/停稳驻车时给足 0.45~0.60 压死 8AT 怠速蠕行
   if standstill:
     creep_peak = 0.60
+  elif stopping:
+    creep_peak = float(np.interp(v_ego, [0.0, 0.5, 2.8], [0.60, 0.45, 0.0]))
   else:
     creep_peak = float(np.interp(v_ego, [0.3, 2.8], [0.30, 0.0]))
   creep_accel = float(np.interp(accel, [-0.35, 0.15], [creep_peak, 0.0]))
@@ -405,7 +409,8 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
         # Compensate for engine creep at low speed.
         # Either the ABS does not account for engine creep, or the correction is very slow
         # TODO: verify this applies to EV/hybrid
-        accel = apply_edge_creep_compensation(accel, CS.out.vEgo, CS.out.standstill) if self._is_edge else apply_creep_compensation(accel, CS.out.vEgo)
+        is_stopping_now = CC.actuators.longControlState == LongCtrlState.stopping
+        accel = apply_edge_creep_compensation(accel, CS.out.vEgo, CS.out.standstill, is_stopping_now) if self._is_edge else apply_creep_compensation(accel, CS.out.vEgo)
 
         # The stock system has been seen rate limiting the brake accel to 5 m/s^3,
         # however even 3.5 m/s^3 causes some overshoot with a step response.
@@ -422,11 +427,12 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
         lead_d = float(lead.dRel) if (lead is not None and lead.present) else None
         lead_vr = float(lead.vRel) if (lead is not None and lead.present) else None
 
-        # 0. 初段柔和建压（消除从巡航/给油切入减速时的突兀“咯噔”感，紧急制动直通）
-        accel = apply_edge_soft_brake_entry(
-          accel, raw_accel, self.accel, lead_d, lead_vr,
-          fcw_alert, CC.longActive, CS.out.standstill,
-        )
+        # 0. 初段柔和建压（消除从巡航/给油切入减速时的突兀“咯噔”感，紧急制动及 stopping 驻停直通）
+        if CC.actuators.longControlState != LongCtrlState.stopping:
+          accel = apply_edge_soft_brake_entry(
+            accel, raw_accel, self.accel, lead_d, lead_vr,
+            fcw_alert, CC.longActive, CS.out.standstill,
+          )
 
         # 1. 低速舒适缓刹（使用 radarState.leadOne 统一雷达坐标，50Hz 精确 6.0s 窗口）
         (self._low_speed_gentle_brake_active, self._low_speed_zigzag_phase,
@@ -463,11 +469,12 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
               prev_pos_gas = max(self.gas, 0.0)
               gas = min(gas, prev_pos_gas + EDGE_CRAWL_GAS_RISE_JERK * ACC_CONTROL_DT)
 
-        # 3. stopping 阶段未完全停稳时柔和建压（避免 1km/h 刹停瞬间刹车暴涨 4 倍）
+        # 3. stopping 阶段未完全停稳时柔和建压，同时保证至少达到 -0.60 压住 8AT 怠速蠕行防前窜
         if (CC.longActive and CC.actuators.longControlState == LongCtrlState.stopping and
             not CS.out.standstill and CS.out.vEgo > STOPPING_SOFT_MIN_V_MS and
             not fcw_alert and (lead_d is None or lead_d > STOPPING_SOFT_MIN_DIST_M)):
-          accel = max(accel, self.accel - STOPPING_SOFT_JERK * ACC_CONTROL_DT)
+          if self.accel <= -0.55:
+            accel = max(accel, self.accel - STOPPING_SOFT_JERK * ACC_CONTROL_DT)
 
         # 4. 明确减速时提前彻底松油（消除 gas 过 -0.5 门限时的阶跃顿挫与油刹拉扯）
         if CC.longActive and raw_accel < BRAKE_GAS_CUTOFF_ACCEL:
@@ -494,7 +501,7 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
           CS.out.vEgo, CC.longActive, stopping_state, CS.out.standstill, fcw_alert,
         )
         # ABS 接通瞬间从零软斜坡建压：消除 0->1 冷启动 1.8x 液压过冲与嘎嘎响
-        urgent_onset = fcw_alert or CS.out.standstill or (raw_accel <= SOFT_BRAKE_ENTRY_EMERGENCY_ACCEL)
+        urgent_onset = fcw_alert or CS.out.standstill or stopping_state or (raw_accel <= SOFT_BRAKE_ENTRY_EMERGENCY_ACCEL)
         if not self.brake_request or not CC.longActive or urgent_onset:
           self._brake_onset_ramp_active = False
         elif not prev_brk and self.brake_request:

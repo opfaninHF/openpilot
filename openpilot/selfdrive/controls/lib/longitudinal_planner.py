@@ -79,7 +79,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self._edge_e2e_stop_frames = 0
 
   def _filter_edge_e2e_should_stop(self, e2e_should_stop: bool, e2e_accel: float,
-                                   a_ego: float, standstill: bool, enabled: bool) -> bool:
+                                   a_ego: float, v_ego: float, standstill: bool, enabled: bool) -> bool:
     if not enabled:
       self._edge_e2e_stop_frames = 0
       return bool(e2e_should_stop)
@@ -87,7 +87,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       self._edge_e2e_stop_frames = 0
       return False
     confirm_frames = max(1, round(EDGE_E2E_STOP_CONFIRM_S / self.dt))
-    if self.fcw or standstill or self.output_should_stop:
+    # 紧急、已停稳、或车速已低于 3.6 km/h 且未在起步加速时 0 延迟立刻锁入 stopping，杜绝临停前再点油门越线
+    if self.fcw or standstill or self.output_should_stop or (v_ego < 1.0 and a_ego <= 0.15):
       self._edge_e2e_stop_frames = confirm_frames
       return True
     if e2e_accel > EDGE_E2E_STOP_MAX_ACCEL or a_ego > EDGE_E2E_STOP_MAX_A_EGO:
@@ -229,7 +230,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
     e2e_should_stop = self._filter_edge_e2e_should_stop(
       output_should_stop_e2e, output_a_target_e2e, sm['carState'].aEgo,
-      sm['carState'].standstill, self._is_edge and not reset_state,
+      v_ego, sm['carState'].standstill, self._is_edge and not reset_state,
     )
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),
