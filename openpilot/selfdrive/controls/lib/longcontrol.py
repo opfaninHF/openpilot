@@ -47,6 +47,7 @@ class LongControl:
     self.pid = PIDController(0.0, (CP.longitudinalTuning.kiBP, CP.longitudinalTuning.kiV),
                              rate=1 / DT_CTRL)
     self.last_output_accel = 0.0
+    self._is_edge = CP.carFingerprint == 'FORD_EDGE_MK2'
 
   def reset(self):
     self.pid.reset()
@@ -67,14 +68,18 @@ class LongControl:
       output_accel = self.last_output_accel
       if output_accel > self.CP.stopAccel:
         output_accel = min(output_accel, 0.0)
-        # TODO: can we just go straight to stopAccel?
-        output_accel -= 1.0 * DT_CTRL  # m/s^2/s while trying to stop
+        stopping_rate = 0.6 if self._is_edge else 1.0
+        output_accel -= stopping_rate * DT_CTRL  # m/s^2/s while trying to stop
       self.reset()
 
     else:  # LongCtrlState.pid
       error = a_target - CS.aEgo
       output_accel = self.pid.update(error, speed=CS.vEgo,
                                      feedforward=a_target)
+      if self._is_edge and self.pid.i < -0.25:
+        # 防止 ABS 液压建压延迟期间负向积分过度累积造成过刹与点头（前馈 a_target 仍 100% 直通）
+        self.pid.i = -0.25
+        output_accel = self.pid.f + self.pid.p + self.pid.i
 
     self.last_output_accel = np.clip(output_accel, accel_limits[0], accel_limits[1])
     return self.last_output_accel

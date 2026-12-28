@@ -24,6 +24,22 @@ A_CRUISE_MIN = -0.5
 A_FORCE_DECEL_MIN = -1.2  # unresponsive driver, soft disable
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
+# 锐界接近静止/慢车恒定匀减速引导（雷达+视觉双重确认，提前温柔线性减速，告别临近突刹）
+EDGE_APPROACH_MIN_V_MS = 5.0          # >= 18 km/h 启用
+EDGE_APPROACH_MIN_DIST_M = 10.0       # 近距完全交由 MPC/E2E
+EDGE_APPROACH_MAX_DIST_M = 85.0
+EDGE_APPROACH_CLOSING_VREL = -1.5     # 明确拉近 (> 5.4 km/h 速差)
+EDGE_APPROACH_MIN_MODEL_PROB = 0.50   # 视觉同步确认本车道前车，防旁车道误触
+EDGE_APPROACH_CONFIRM_FRAMES = 3      # 0.15s 连续确认
+EDGE_APPROACH_START_DECEL = -0.45     # 物理匀减速度达到 -0.45 m/s^2 开始提前线性引导
+EDGE_APPROACH_MAX_DECEL = -1.35       # 引导上限保持舒适匀速区间（更强减速交由 MPC/E2E）
+EDGE_APPROACH_JERK = 0.65             # 极柔和切入斜率 (m/s^3)
+
+# 锐界低速视觉 shouldStop 防抖（移植自 1112：防单帧抖动误刹停）
+EDGE_E2E_STOP_CONFIRM_S = 0.20
+EDGE_E2E_STOP_MAX_ACCEL = 0.05
+EDGE_E2E_STOP_MAX_A_EGO = 0.30
+
 
 def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN):
   target_accel = np.clip(v_cruise - v_ego, a_min, ACCEL_MAX)
@@ -51,6 +67,64 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
     self.j_desired_trajectory = np.zeros(CONTROL_N)
+    self._is_edge = CP.carFingerprint == 'FORD_EDGE_MK2'
+    self._edge_approach_frames = 0
+    self._edge_approach_accel = 0.0
+    self._edge_e2e_stop_frames = 0
+
+  def _filter_edge_e2e_should_stop(self, e2e_should_stop: bool, e2e_accel: float,
+                                   a_ego: float, standstill: bool, enabled: bool) -> bool:
+    if not enabled:
+      self._edge_e2e_stop_frames = 0
+      return bool(e2e_should_stop)
+    if not e2e_should_stop:
+      self._edge_e2e_stop_frames = 0
+      return False
+    confirm_frames = max(1, round(EDGE_E2E_STOP_CONFIRM_S / self.dt))
+    if self.fcw or standstill or self.output_should_stop:
+      self._edge_e2e_stop_frames = confirm_frames
+      return True
+    if e2e_accel > EDGE_E2E_STOP_MAX_ACCEL or a_ego > EDGE_E2E_STOP_MAX_A_EGO:
+      self._edge_e2e_stop_frames = 0
+      return False
+    self._edge_e2e_stop_frames = min(self._edge_e2e_stop_frames + 1, confirm_frames)
+    return self._edge_e2e_stop_frames >= confirm_frames
+
+  def _edge_constant_decel_approach(self, v_ego: float, lead, cur_a_target: float, reset_state: bool) -> float:
+    if reset_state or not self._is_edge or not self.CP.openpilotLongitudinalControl or lead is None:
+      self._edge_approach_frames = 0
+      self._edge_approach_accel = cur_a_target
+      return cur_a_target
+    valid_lead = (
+      lead.present and lead.radar and
+      np.isfinite(lead.dRel) and np.isfinite(lead.vRel) and np.isfinite(lead.vLead) and
+      float(lead.modelProb) >= EDGE_APPROACH_MIN_MODEL_PROB and
+      v_ego >= EDGE_APPROACH_MIN_V_MS and
+      EDGE_APPROACH_MIN_DIST_M <= float(lead.dRel) <= EDGE_APPROACH_MAX_DIST_M and
+      float(lead.vRel) < EDGE_APPROACH_CLOSING_VREL
+    )
+    if not valid_lead:
+      self._edge_approach_frames = 0
+      self._edge_approach_accel = cur_a_target
+      return cur_a_target
+    d_target = 4.8 + 0.55 * max(float(lead.vLead), 0.0)
+    room = max(float(lead.dRel) - d_target, 2.0)
+    closing = max(0.0, -float(lead.vRel))
+    a_const = -(closing * closing) / (2.0 * room)
+    if a_const > EDGE_APPROACH_START_DECEL:
+      self._edge_approach_frames = 0
+      self._edge_approach_accel = cur_a_target
+      return cur_a_target
+    self._edge_approach_frames = min(self._edge_approach_frames + 1, EDGE_APPROACH_CONFIRM_FRAMES)
+    if self._edge_approach_frames < EDGE_APPROACH_CONFIRM_FRAMES:
+      self._edge_approach_accel = cur_a_target
+      return cur_a_target
+    desired_const = float(np.clip(a_const, EDGE_APPROACH_MAX_DECEL, EDGE_APPROACH_START_DECEL))
+    # 从当前规划减速度以极柔和斜率 (0.65 m/s^3) 线性平滑向理想恒定减速度过渡
+    anchor = min(self._edge_approach_accel, cur_a_target)
+    shaped = max(desired_const, anchor - EDGE_APPROACH_JERK * self.dt)
+    self._edge_approach_accel = shaped
+    return min(cur_a_target, shaped)
 
   def update(self, sm):
     LongitudinalPlannerSP.update(self, sm)
@@ -89,7 +163,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     prev_output_a_target = self.output_a_target  # the cruise law's lower bound, before update_targets reseeds it
     v_cruise, self.output_a_target = LongitudinalPlannerSP.update_targets(self, sm, self.v_desired_filter.x, self.output_a_target, v_cruise)
 
-    self.mpc.set_weights(prev_accel_constraint, personality=personality)
+    self.mpc.set_weights(prev_accel_constraint, personality=personality, v_ego=v_ego if self._is_edge else None)
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
       self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality)
@@ -122,11 +196,20 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
 
+    e2e_should_stop = self._filter_edge_e2e_should_stop(
+      output_should_stop_e2e, output_a_target_e2e, sm['carState'].aEgo,
+      sm['carState'].standstill, self._is_edge and not reset_state,
+    )
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),
-                  (output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e)]
+                  (output_a_target_e2e, LongitudinalPlanSource.e2e, e2e_should_stop)]
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
+    if self._is_edge:
+      shaped_a = self._edge_constant_decel_approach(v_ego, sm['radarState'].leadOne, output_a_target, reset_state)
+      if shaped_a < output_a_target:
+        output_a_target = shaped_a
+        self.mpc.source = LongitudinalPlanSource.lead0
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 

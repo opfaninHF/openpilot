@@ -66,58 +66,78 @@ URBAN_COAST_AREQ_FULL = 0.75
 URBAN_COAST_TTC_START = 5.0
 URBAN_COAST_TTC_FULL = 3.8
 
-# 锐界 ABS/ESP 液压泵随速静音滑行死区与滞回退出（紧急/低速/驻车无条件兜底）
-EDGE_BRAKE_ENTER_LOW_V_MS = 4.0       # <= 14.4 km/h 保持高灵敏（应对 8AT 怠速蠕行）
-EDGE_BRAKE_ENTER_HIGH_V_MS = 10.0     # >= 36.0 km/h 充分允许松油静音滑行
-EDGE_BRAKE_ENTER_LOW_ACCEL = -0.05    # 低速唤醒门槛 (m/s^2)
-EDGE_BRAKE_ENTER_HIGH_ACCEL = -0.30   # 中高速唤醒门槛 (m/s^2)
-EDGE_BRAKE_EXIT_ACCEL = 0.08          # 常规退出滞回门槛 (m/s^2，原版 0.30 过宽导致持续嗡嗡拖尾)
-EDGE_BRAKE_HOLD_EXIT_ACCEL = 0.30     # stopping/standstill 上坡驻车防溜退出门槛
-EDGE_BRAKE_URGENT_DIST_M = 8.0        # 近距离前车立刻唤醒阈值 (m)
-EDGE_BRAKE_URGENT_TTC_S = 3.0         # 快速逼近 TTC 立刻唤醒阈值 (s)
-EDGE_BRAKE_URGENT_ACCEL = -0.8        # 中强减速请求立刻唤醒阈值 (m/s^2)
+# 锐界 ABS/ESP 预充压与主动建压独立控制（彻底清除 C3X +3.5° 虚假上坡偏置，参考 BluePilot bp-full）
+EDGE_BRAKE_LOW_V_MS = 4.2             # <= 15 km/h 保持低门槛，消除低速憋大招与二次回弹
+EDGE_BRAKE_HIGH_V_MS = 10.0           # >= 36 km/h 允许轻减速纯松油静音滑行
+EDGE_PRECHARGE_ON_LOW = -0.05         # 低速预充压介入 (m/s^2)
+EDGE_PRECHARGE_ON_HIGH = -0.14        # 中高速预充压介入 (m/s^2，轻贴刹车片消空行程)
+EDGE_PRECHARGE_OFF_LOW = 0.02
+EDGE_PRECHARGE_OFF_HIGH = -0.02
+EDGE_BRAKE_ON_LOW = -0.08             # 低速主动建压介入 (m/s^2)
+EDGE_BRAKE_ON_HIGH = -0.22            # 中高速主动建压介入 (m/s^2)
+EDGE_BRAKE_OFF_LOW = 0.02             # 低速干净松开（绝不在 -0.4 时误松）
+EDGE_BRAKE_OFF_HIGH = -0.04           # 中高速干净松开（消除 +0.30 拖尾嗡嗡声）
+EDGE_BRAKE_URGENT_ACCEL = -1.2        # 强减速直通唤醒
+
+# ABS 接通瞬间从零软斜坡建压（彻底消灭 0->1 冷启动 1.8x 液压过冲与嘎嘎响）
+EDGE_ONSET_START_ACCEL = -0.15        # 非紧急接通首帧锚点 (m/s^2)
+EDGE_ONSET_JERK_LOW_V = 1.3           # 低速建压斜率 (m/s^3)
+EDGE_ONSET_JERK_HIGH_V = 1.8          # 中高速建压斜率 (m/s^3)
+
+# 低速跟车防窜油门柔化（根治一窜一刹“坐摇摇车”）
+EDGE_CRAWL_MAX_V_MS = 5.5             # < 20 km/h 低速跟车区间
+EDGE_CRAWL_LEAD_DIST_M = 18.0
+EDGE_CRAWL_CLOSE_DIST_M = 10.0
+EDGE_CRAWL_CLOSE_LEAD_V_MS = 4.5
+EDGE_CRAWL_CLOSE_GAS_CAP = 0.65       # 近距跟车正油门上限 (m/s^2)
+EDGE_CRAWL_GAS_RISE_JERK = 0.8        # 低速正油门爬升斜率 (m/s^3)
 
 
-def update_edge_brake_request(prev_brake_request: bool, accel: float, accel_pitch_comp: float,
-                              raw_accel: float, v_ego: float, long_active: bool,
-                              stopping_state: bool, standstill: bool, fcw: bool,
-                              lead_d: float | None, lead_vr: float | None) -> bool:
+def update_edge_brake_and_precharge(prev_brake: bool, prev_precharge: bool, accel: float,
+                                    raw_accel: float, v_ego: float, long_active: bool,
+                                    stopping_state: bool, standstill: bool,
+                                    fcw: bool) -> tuple[bool, bool]:
+  """Pitch-bias-free independent pre-charge & brake actuation for Edge MK2."""
   if not long_active:
-    return False
+    return False, False
 
-  # 1. 紧急/近距/刹停/驻车安全兜底：无条件使用 0.0 门槛立刻唤醒 ABS
-  urgent = stopping_state or standstill or fcw or (raw_accel <= EDGE_BRAKE_URGENT_ACCEL)
-  if not urgent and lead_d is not None and math.isfinite(lead_d):
-    if lead_d <= EDGE_BRAKE_URGENT_DIST_M:
-      urgent = True
-    elif lead_vr is not None and math.isfinite(lead_vr) and lead_vr < 0.0:
-      if (lead_d / (-lead_vr)) <= EDGE_BRAKE_URGENT_TTC_S:
-        urgent = True
-
-  # 2. 驻车/刹停状态防溜保护：只要实际请求负加速度且未达到明确起步阈值，绝不释放 ABS
+  # 1. 驻车/刹停防溜保护：基于纯 accel 判断，不受虚假上坡偏置影响
   if stopping_state or standstill:
     if accel < 0.0:
-      return True
-    if accel_pitch_comp > EDGE_BRAKE_HOLD_EXIT_ACCEL:
-      return False
-    return prev_brake_request
+      return True, True
+    if accel > 0.15:
+      return False, False
+    return prev_brake, (prev_precharge or prev_brake)
 
-  # 3. 常规行进间：收紧退出滞回 + 随车速自适应唤醒门槛
-  if accel_pitch_comp > EDGE_BRAKE_EXIT_ACCEL:
-    return False
+  # 2. 紧急/强减速直接双开
+  if fcw or raw_accel <= EDGE_BRAKE_URGENT_ACCEL:
+    if accel < 0.0:
+      return True, True
 
-  if urgent:
-    enter_thresh = 0.0
-  else:
-    enter_thresh = float(np.interp(
-      v_ego,
-      [EDGE_BRAKE_ENTER_LOW_V_MS, EDGE_BRAKE_ENTER_HIGH_V_MS],
-      [EDGE_BRAKE_ENTER_LOW_ACCEL, EDGE_BRAKE_ENTER_HIGH_ACCEL],
-    ))
+  # 3. 常规行进间：随车速自适应预充压 + 主动建压（纯 accel，绝不叠加偏置坡度）
+  prchg_on = float(np.interp(v_ego, [EDGE_BRAKE_LOW_V_MS, EDGE_BRAKE_HIGH_V_MS],
+                             [EDGE_PRECHARGE_ON_LOW, EDGE_PRECHARGE_ON_HIGH]))
+  prchg_off = float(np.interp(v_ego, [EDGE_BRAKE_LOW_V_MS, EDGE_BRAKE_HIGH_V_MS],
+                              [EDGE_PRECHARGE_OFF_LOW, EDGE_PRECHARGE_OFF_HIGH]))
+  brk_on = float(np.interp(v_ego, [EDGE_BRAKE_LOW_V_MS, EDGE_BRAKE_HIGH_V_MS],
+                           [EDGE_BRAKE_ON_LOW, EDGE_BRAKE_ON_HIGH]))
+  brk_off = float(np.interp(v_ego, [EDGE_BRAKE_LOW_V_MS, EDGE_BRAKE_HIGH_V_MS],
+                            [EDGE_BRAKE_OFF_LOW, EDGE_BRAKE_OFF_HIGH]))
 
-  if accel_pitch_comp < enter_thresh:
-    return True
-  return prev_brake_request
+  brake = prev_brake
+  if accel > brk_off:
+    brake = False
+  elif accel < brk_on:
+    brake = True
+
+  precharge = prev_precharge
+  if accel > prchg_off:
+    precharge = False
+  elif accel < prchg_on:
+    precharge = True
+
+  precharge = precharge or brake
+  return brake, precharge
 
 
 def _lead_message_fresh(sm, service: str, now_s: float, max_age_s: float = RADAR_LEAD_MAX_AGE_S) -> bool:
@@ -226,11 +246,14 @@ def apply_creep_compensation(accel: float, v_ego: float) -> float:
   return float(accel)
 
 
-def apply_edge_creep_compensation(accel: float, v_ego: float) -> float:
-  creep_accel = np.interp(v_ego, [1., 3.], [0.6, 0.])
-  creep_accel = np.interp(accel, [-0.35, 0.25], [creep_accel, 0.])
-  accel -= creep_accel
-  return float(accel)
+def apply_edge_creep_compensation(accel: float, v_ego: float, standstill: bool = False) -> float:
+  # 行进间将蠕行补偿峰值从 0.60 降到 0.30，彻底消除低速跟车过刹与点头；完全停稳驻车时保留 0.60 防溜
+  if standstill:
+    creep_peak = 0.60
+  else:
+    creep_peak = float(np.interp(v_ego, [0.3, 2.8], [0.30, 0.0]))
+  creep_accel = float(np.interp(accel, [-0.35, 0.15], [creep_peak, 0.0]))
+  return float(accel - creep_accel)
 
 
 def apply_edge_soft_brake_entry(accel: float, raw_accel: float, previous_accel: float,
@@ -291,6 +314,8 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
     self.accel = 0.0
     self.gas = 0.0
     self.brake_request = False
+    self.precharge_request = False
+    self._brake_onset_ramp_active = False
     self.main_on_last = False
     self.lkas_enabled_last = False
     self.steer_alert_last = False
@@ -381,7 +406,7 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
         # Compensate for engine creep at low speed.
         # Either the ABS does not account for engine creep, or the correction is very slow
         # TODO: verify this applies to EV/hybrid
-        accel = apply_edge_creep_compensation(accel, CS.out.vEgo) if self._is_edge else apply_creep_compensation(accel, CS.out.vEgo)
+        accel = apply_edge_creep_compensation(accel, CS.out.vEgo, CS.out.standstill) if self._is_edge else apply_creep_compensation(accel, CS.out.vEgo)
 
         # The stock system has been seen rate limiting the brake accel to 5 m/s^3,
         # however even 3.5 m/s^3 causes some overshoot with a step response.
@@ -425,14 +450,22 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
           elif CS.out.vEgo < HIGHWAY_COAST_EXIT_V:
             self._highway_coast_active = False
           if self._highway_coast_active and not (CS.out.gasPressed or CS.out.brakePressed):
+            # 锐界 C3X pitch 有 +0.055 rad 静态零偏，高速巡航滑行传 0.0 避免误判常年爬坡
             gas, _, self._highway_coast_closing = highway_follow_gas(
-              gas, CS.out.vEgo, lead, pitch=pitch, target_t_follow=get_edge_t_follow(),
+              gas, CS.out.vEgo, lead, pitch=0.0, target_t_follow=get_edge_t_follow(),
               was_closing=self._highway_coast_closing,
             )
           else:
             self._highway_coast_closing = False
           if not (CS.out.gasPressed or CS.out.brakePressed):
             gas = urban_approach_coast_gas(gas, CS.out.vEgo, lead)
+            # 低速跟车防窜油门柔化（消除一窜一刹坐摇摇车）
+            if (CS.out.vEgo < EDGE_CRAWL_MAX_V_MS and lead is not None and lead.present and
+                lead_d is not None and lead_d < EDGE_CRAWL_LEAD_DIST_M and gas > 0.0):
+              if lead_d < EDGE_CRAWL_CLOSE_DIST_M and float(lead.vLead) < EDGE_CRAWL_CLOSE_LEAD_V_MS:
+                gas = min(gas, EDGE_CRAWL_CLOSE_GAS_CAP)
+              prev_pos_gas = max(self.gas, 0.0)
+              gas = min(gas, prev_pos_gas + EDGE_CRAWL_GAS_RISE_JERK * ACC_CONTROL_DT)
 
         # 3. stopping 阶段未完全停稳时柔和建压（避免 1km/h 刹停瞬间刹车暴涨 4 倍）
         if (CC.longActive and CC.actuators.longControlState == LongCtrlState.stopping and
@@ -459,22 +492,49 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
       accel_pitch_compensated = accel + accel_due_to_pitch
       stopping_state = CC.actuators.longControlState == LongCtrlState.stopping
       if self._is_edge:
-        self.brake_request = update_edge_brake_request(
-          self.brake_request, accel, accel_pitch_compensated, raw_accel,
-          CS.out.vEgo, CC.longActive, stopping_state, CS.out.standstill,
-          fcw_alert, lead_d, lead_vr,
+        prev_brk = self.brake_request
+        self.brake_request, self.precharge_request = update_edge_brake_and_precharge(
+          self.brake_request, self.precharge_request, accel, raw_accel,
+          CS.out.vEgo, CC.longActive, stopping_state, CS.out.standstill, fcw_alert,
         )
+        # ABS 接通瞬间从零软斜坡建压：消除 0->1 冷启动 1.8x 液压过冲与嘎嘎响
+        urgent_onset = fcw_alert or CS.out.standstill or (raw_accel <= SOFT_BRAKE_ENTRY_EMERGENCY_ACCEL)
+        if not self.brake_request or not CC.longActive or urgent_onset:
+          self._brake_onset_ramp_active = False
+        elif not prev_brk and self.brake_request:
+          self._brake_onset_ramp_active = True
+          if accel < EDGE_ONSET_START_ACCEL:
+            accel = EDGE_ONSET_START_ACCEL
+        elif self._brake_onset_ramp_active:
+          onset_jerk = float(np.interp(
+            CS.out.vEgo,
+            [EDGE_BRAKE_LOW_V_MS, EDGE_BRAKE_HIGH_V_MS],
+            [EDGE_ONSET_JERK_LOW_V, EDGE_ONSET_JERK_HIGH_V],
+          ))
+          ramped = max(accel, min(self.accel, 0.0) - onset_jerk * ACC_CONTROL_DT)
+          if ramped <= accel + 1e-6:
+            self._brake_onset_ramp_active = False
+          else:
+            accel = ramped
+        # 严格油刹互斥（参考 BluePilot）：只要主动建压生效则彻底关油门
+        if self.brake_request:
+          gas = CarControllerParams.INACTIVE_GAS
       else:
         if accel_pitch_compensated > 0.3 or not CC.longActive:
           self.brake_request = False
         elif accel_pitch_compensated < 0.0:
           self.brake_request = True
+        self.precharge_request = self.brake_request
 
       stopping = stopping_state
       if self._is_edge:
         stopping = stopping and (CS.out.standstill or CS.out.vEgo < STOPPING_HOLD_LOCK_V_MS)
       # TODO: look into using the actuators packet to send the desired speed
-      can_sends.append(fordcan.create_acc_msg(self.packer, self.CAN, CC.longActive, gas, accel, stopping, self.brake_request, v_ego_kph=V_CRUISE_MAX))
+      can_sends.append(fordcan.create_acc_msg(
+        self.packer, self.CAN, CC.longActive, gas, accel, stopping,
+        self.brake_request, v_ego_kph=V_CRUISE_MAX,
+        precharge_request=self.precharge_request,
+      ))
 
       self.accel = accel
       self.gas = gas

@@ -56,9 +56,9 @@ FCW_IDXS = T_IDXS < 5.0
 T_DIFFS = np.diff(T_IDXS, prepend=[0.])
 COMFORT_BRAKE = 2.5
 STOP_DISTANCE = 5.0
-STOP_DISTANCE_LOW_FACTOR = 0.80  # 温和低速缩放：低速停在 4.0m（比 Kavin 0.65/3.25m 更稳妥），中高速保持 5.0m
-STOP_DISTANCE_LOW_V_MIN = 3.0    # <= 10.8 km/h 使用满额低速缩放 (4.0m)
-STOP_DISTANCE_LOW_V_MAX = 8.0    # >= 28.8 km/h 恢复完整 5.0m（不推迟中高速减速）
+STOP_DISTANCE_LOW_FACTOR = 0.74  # 低速柔化停靠 3.7m（消除跟车红线紧绷感，比 Kavin 0.65/3.25m 更稳妥）
+STOP_DISTANCE_LOW_V_MIN = 3.5    # <= 12.6 km/h 使用满额低速缩放 (3.7m)
+STOP_DISTANCE_LOW_V_MAX = 10.0   # >= 36.0 km/h 恢复完整 5.0m（不推迟中高速减速）
 MIN_X_LEAD_FACTOR = 0.5
 
 # model/radar fusion
@@ -275,11 +275,17 @@ class LongitudinalMpc:
     for i in range(N):
       self.solver.cost_set(i, 'Zl', Zl)
 
-  def set_weights(self, prev_accel_constraint=True, personality=log.LongitudinalPersonality.standard):
+  def set_weights(self, prev_accel_constraint=True, personality=log.LongitudinalPersonality.standard, v_ego=None):
     jerk_factor = get_jerk_factor(personality)
-    a_change_cost = A_CHANGE_COST if prev_accel_constraint else 0
-    cost_weights = [X_EGO_OBSTACLE_COST, X_EGO_COST, V_EGO_COST, A_EGO_COST, jerk_factor * a_change_cost, jerk_factor * J_EGO_COST]
-    constraint_cost_weights = [LIMIT_COST, LIMIT_COST, LIMIT_COST, DANGER_ZONE_COST]
+    # 低速柔化距离红线并提高平顺权重，彻底消除低速跟车“坐摇摇车”拉扯感（>= 50 km/h 100% 恢复原版权重）
+    low_blend = float(np.interp(v_ego, [6.0, 14.0], [1.0, 0.0])) if (v_ego is not None and np.isfinite(v_ego)) else 0.0
+    x_obs_cost = X_EGO_OBSTACLE_COST * (1.0 - 0.40 * low_blend)
+    danger_cost = DANGER_ZONE_COST * (1.0 - 0.55 * low_blend)
+    j_ego_cost = J_EGO_COST * (1.0 + 1.40 * low_blend)
+    a_change_base = A_CHANGE_COST * (1.0 + 0.60 * low_blend)
+    a_change_cost = a_change_base if prev_accel_constraint else 0
+    cost_weights = [x_obs_cost, X_EGO_COST, V_EGO_COST, A_EGO_COST, jerk_factor * a_change_cost, jerk_factor * j_ego_cost]
+    constraint_cost_weights = [LIMIT_COST, LIMIT_COST, LIMIT_COST, danger_cost]
     self.set_cost_weights(cost_weights, constraint_cost_weights)
 
   def set_cur_state(self, v, a):
