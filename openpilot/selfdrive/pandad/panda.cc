@@ -15,7 +15,7 @@ const bool PANDAD_MAXOUT = getenv("PANDAD_MAXOUT") != nullptr;
 
 // the comma three panda is on USB
 static bool is_tici() {
-  return Hardware::get_device_type() == cereal::InitData::DeviceType::TICI;
+  return Hardware::get_device_type() == cereal::InitData::DeviceType::TICI && !util::file_exists("/dev/spidev0.0");
 }
 
 Panda::Panda(std::string serial) {
