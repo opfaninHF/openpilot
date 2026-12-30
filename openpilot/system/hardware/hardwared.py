@@ -253,7 +253,7 @@ def hardware_thread(end_event, hw_queue) -> None:
   chestnut_status = ChestnutStatus()
   branch = get_short_branch()
 
-  if COMMA_HARDWARE and HARDWARE.get_device_type() == "tici" and not os.path.isfile("/persist/comma/living-in-the-moment"):
+  if COMMA_HARDWARE and HARDWARE.get_device_type() == "tici" and not os.path.exists("/dev/spidev0.0") and not os.path.isfile("/persist/comma/living-in-the-moment"):
     set_offroad_alert_if_changed("Offroad_StorageMissing", not os.path.ismount("/data/media"))
 
   while not end_event.is_set():

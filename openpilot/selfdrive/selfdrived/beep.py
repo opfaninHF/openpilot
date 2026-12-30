@@ -5,7 +5,7 @@ import time
 import threading
 
 import openpilot.cereal.messaging as messaging
-from opendbc.car.structs import car
+from openpilot.cereal import log
 from openpilot.common.params import Params
 EDGE_BEEP_ENABLED_PATH = '/data/params/edge_beep_enabled'
 
@@ -19,7 +19,7 @@ from openpilot.common.realtime import Ratekeeper
 from openpilot.selfdrive.ui.soundd import read_edge_alert_volume_pct
 from openpilot.sunnypilot.selfdrive.ui.quiet_mode import ALERTS_ALWAYS_PLAY
 
-AudibleAlert = car.CarControl.HUDControl.AudibleAlert
+AudibleAlert = log.SelfdriveState.AudibleAlert
 GPIO_BEEPER = 42
 GPIO_VALUE_PATH = f"/sys/class/gpio/gpio{GPIO_BEEPER}/value"
 

@@ -135,7 +135,7 @@ def main() -> None:
   except Exception:
     cloudlog.exception("pandad.uncaught_exception")
 
-  is_tici = HARDWARE.get_device_type() == "tici"
+  is_tici = HARDWARE.get_device_type() == "tici" and not os.path.exists("/dev/spidev0.0")
   count = 0
   while not do_exit:
     try:
