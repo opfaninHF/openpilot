@@ -234,7 +234,8 @@ class LateralAngleExt:
       kappa_cmd, self.model, v_ego, self.enable_lane_positioning_ang,
       self.custom_path_offset_ang, self.lane_centering_strength_ang,
       lat_active, self.lane_change)
-    kappa_cmd += self.blendful_delta(CS)
+    # desired_curvature already includes (1 - b_blend) of blendful; add only b_blend so total is 1.0x
+    kappa_cmd += self.blendful_delta(CS) * b_blend
 
     current_curvature = self.get_current_curvature(CS)
     self.bp_curvature_deviation_limited = False
