@@ -45,6 +45,14 @@ EDGE_E2E_STOP_CONFIRM_S = 0.20
 EDGE_E2E_STOP_MAX_ACCEL = 0.05
 EDGE_E2E_STOP_MAX_A_EGO = 0.30
 
+# 锐界静止前车过远（6~12m）防 E2E 提前刹停：双确认静止前车且非急刹时，允许温柔滑行至 6m 再交回稳停于 ~4.5-5.0m
+EDGE_FAR_STOP_MIN_DIST_M = 6.0
+EDGE_FAR_STOP_MAX_DIST_M = 12.0
+EDGE_FAR_STOP_MAX_V_EGO_MS = 2.2      # < 7.9 km/h 临停蠕行段
+EDGE_FAR_STOP_MAX_V_LEAD_MS = 0.8     # 确认前车静止/极慢
+EDGE_FAR_STOP_MIN_MODEL_PROB = 0.60   # 雷达+视觉双确认，杜绝纯红灯停线误放行
+EDGE_FAR_STOP_MIN_E2E_ACCEL = -0.85   # E2E 急刹/避险时绝不干预
+
 
 def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN):
   target_accel = np.clip(v_cruise - v_ego, a_min, ACCEL_MAX)
@@ -96,6 +104,25 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       return False
     self._edge_e2e_stop_frames = min(self._edge_e2e_stop_frames + 1, confirm_frames)
     return self._edge_e2e_stop_frames >= confirm_frames
+
+  def _edge_far_stationary_lead_crawl(self, v_ego: float, standstill: bool, lead,
+                                      a_mpc: float, a_e2e: float, e2e_stop: bool,
+                                      hard_brake_pred: bool, reset_state: bool) -> tuple[float, bool]:
+    if (reset_state or not self._is_edge or not self.CP.openpilotLongitudinalControl or
+        self.fcw or standstill or self.output_should_stop or hard_brake_pred or
+        v_ego >= EDGE_FAR_STOP_MAX_V_EGO_MS or a_e2e < EDGE_FAR_STOP_MIN_E2E_ACCEL):
+      return a_e2e, e2e_stop
+    if not (lead is not None and lead.present and lead.radar and
+            np.isfinite(lead.dRel) and np.isfinite(lead.vLead) and
+            float(lead.modelProb) >= EDGE_FAR_STOP_MIN_MODEL_PROB and
+            EDGE_FAR_STOP_MIN_DIST_M <= float(lead.dRel) <= EDGE_FAR_STOP_MAX_DIST_M and
+            float(lead.vLead) < EDGE_FAR_STOP_MAX_V_LEAD_MS):
+      return a_e2e, e2e_stop
+    # 距离 8m->6m 线性收束目标滑行速度 1.35->0.90 m/s (4.9->3.2 km/h)，绝不压过 MPC 自身制动
+    v_crawl = float(np.interp(float(lead.dRel), [EDGE_FAR_STOP_MIN_DIST_M, 8.0], [0.90, 1.35]))
+    a_crawl = float(np.clip((v_crawl - v_ego) * 0.45, -0.35, 0.15))
+    a_e2e_lifted = max(a_e2e, min(a_mpc, a_crawl))
+    return a_e2e_lifted, False
 
   def _edge_constant_decel_approach(self, v_ego: float, lead, cur_a_target: float, reset_state: bool) -> float:
     if reset_state or not self._is_edge or not self.CP.openpilotLongitudinalControl:
@@ -227,6 +254,12 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
+
+    output_a_target_e2e, output_should_stop_e2e = self._edge_far_stationary_lead_crawl(
+      v_ego, sm['carState'].standstill, sm['radarState'].leadOne,
+      output_a_target_mpc, output_a_target_e2e, output_should_stop_e2e,
+      sm['modelV2'].meta.hardBrakePredicted, reset_state,
+    )
 
     e2e_should_stop = self._filter_edge_e2e_should_stop(
       output_should_stop_e2e, output_a_target_e2e, sm['carState'].aEgo,

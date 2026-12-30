@@ -135,6 +135,7 @@ class SelfdriveD:
     self.active = False
     self.mismatch_counter = 0
     self.cruise_mismatch_counter = 0
+    self.locationd_inputs_invalid_counter = 0
     self.last_steering_pressed_frame = 0
     self.distance_traveled = 0
     self.last_functional_fan_frame = 0
@@ -462,11 +463,16 @@ class SelfdriveD:
       # the defaults of a message that was never received are not a localizer failure
       if self.sm.seen['deviceMotion'] and not self.sm['deviceMotion'].posenetOK:
         self.events.add(EventName.posenetInvalid)
-      if self.sm.seen['deviceMotion'] and not self.sm['deviceMotion'].inputsOK:
+      loc_inputs_invalid = self.sm.seen['deviceMotion'] and not self.sm['deviceMotion'].inputsOK
+      self.locationd_inputs_invalid_counter = self.locationd_inputs_invalid_counter + 1 if loc_inputs_invalid else 0
+      # 0.25s 防抖：吸收单帧 VisionIPC 调度抖动导致的 39ms 瞬态闪断，真实定位异常仍在 0.25s 内报警
+      if self.locationd_inputs_invalid_counter >= int(0.25 / DT_CTRL):
         self.events.add(EventName.locationdTemporaryError)
       if (self.sm.seen['vehicleParameters'] and not self.sm['vehicleParameters'].valid and cal_status == log.ExtrinsicsCalibration.Status.calibrated and
           not TESTING_CLOSET and (not SIMULATION or REPLAY)):
         self.events.add(EventName.paramsdTemporaryError)
+    else:
+      self.locationd_inputs_invalid_counter = 0
 
     # conservative HW alert. if the data or frequency are off, locationd will throw an error
     if any((self.sm.frame - self.sm.recv_frame[s])*DT_CTRL > 10. for s in self.sensor_packets):
