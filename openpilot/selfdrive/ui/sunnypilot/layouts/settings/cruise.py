@@ -6,10 +6,11 @@ See the LICENSE.md file in the root directory for more details.
 """
 from enum import IntEnum
 
+from opendbc.car.ford.edge_tuning import read_edge_follow_gap_level, write_edge_follow_gap_level, edge_gap_level_to_personality
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.cruise_sub_layouts.speed_limit_settings import SpeedLimitSettingsLayout
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.multilang import tr, tr_noop
-from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, option_item_sp, simple_button_item_sp
+from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, multiple_button_item_sp, option_item_sp, simple_button_item_sp
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 
@@ -47,6 +48,19 @@ class CruiseLayout(Widget):
       description="",
       param="IntelligentCruiseButtonManagement")
 
+    def _on_edge_gap_selected(idx: int):
+      lvl = write_edge_follow_gap_level(idx)
+      ui_state.params.put('LongitudinalPersonality', edge_gap_level_to_personality(lvl))
+
+    self.edge_follow_gap_buttons = multiple_button_item_sp(
+      title=lambda: "锐界跟车时距（4档）",
+      description=lambda: "覆盖默认三档时距，支持 0.80 / 1.10 / 1.40 / 1.70 秒；方向盘跟车距键也会循环切换这 4 档（仪表显示 1～4 格）。",
+      buttons=["0.80s", "1.10s", "1.40s", "1.70s"],
+      selected_index=read_edge_follow_gap_level(),
+      button_width=185,
+      callback=_on_edge_gap_selected,
+      inline=False)
+
     self.scc_v_toggle = toggle_item_sp(
       title=tr("Smart Cruise Control - Vision"),
       description=tr("Use vision path predictions to estimate the appropriate speed to drive through turns ahead."),
@@ -83,6 +97,7 @@ class CruiseLayout(Widget):
     )
 
     items = [
+      self.edge_follow_gap_buttons,
       self.icbm_toggle,
       self.scc_v_toggle,
       self.scc_m_toggle,
@@ -104,6 +119,8 @@ class CruiseLayout(Widget):
     self._scroller.show_event()
     self.icbm_toggle.show_description(True)
     self.custom_acc_toggle.show_description(True)
+    self.edge_follow_gap_buttons.action_item.set_selected_button(read_edge_follow_gap_level(force=True))
+    self.edge_follow_gap_buttons.show_description(True)
 
   def _set_current_panel(self, panel: PanelType):
     self._current_panel = panel
@@ -136,6 +153,11 @@ class CruiseLayout(Widget):
           self.icbm_toggle.set_description(new_desc)
           self.icbm_toggle.show_description(True)
 
+      is_edge = ui_state.CP.carFingerprint == 'FORD_EDGE_MK2'
+      self.edge_follow_gap_buttons.set_visible(is_edge)
+      self.edge_follow_gap_buttons.action_item.set_enabled(is_edge and has_long)
+      self.edge_follow_gap_buttons.action_item.set_selected_button(read_edge_follow_gap_level())
+
       if has_long or has_icbm:
         self.custom_acc_toggle.action_item.set_enabled(((has_long and not ui_state.CP.pcmCruise) or has_icbm) and ui_state.is_offroad())
         self.scc_v_toggle.action_item.set_enabled(True)
@@ -151,6 +173,9 @@ class CruiseLayout(Widget):
     else:
       has_icbm = has_long = False
       self.icbm_toggle.action_item.set_enabled(False)
+      self.edge_follow_gap_buttons.set_visible(True)
+      self.edge_follow_gap_buttons.action_item.set_enabled(True)
+      self.edge_follow_gap_buttons.action_item.set_selected_button(read_edge_follow_gap_level())
       self.icbm_toggle.set_description(tr(ONROAD_ONLY_DESCRIPTION))
 
     show_custom_acc_desc = False

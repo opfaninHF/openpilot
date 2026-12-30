@@ -522,6 +522,21 @@
     ],
     "package": "Adaptive Cruise Control (ACC)"
   },
+  "Ford Edge 2019-24": {
+    "platform": "FORD_EDGE_MK2",
+    "make": "Ford",
+    "brand": "ford",
+    "model": "Edge",
+    "year": [
+      "2019",
+      "2020",
+      "2021",
+      "2022",
+      "2023",
+      "2024"
+    ],
+    "package": "Co-Pilot360 Assist+"
+  },
   "Ford Bronco Sport 2021-24": {
     "platform": "FORD_BRONCO_SPORT_MK1",
     "make": "Ford",

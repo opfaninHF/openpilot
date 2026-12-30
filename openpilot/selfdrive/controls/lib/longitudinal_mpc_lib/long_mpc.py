@@ -9,6 +9,7 @@ from openpilot.common.swaglog import cloudlog
 # WARNING: imports outside of constants will not trigger a rebuild
 from openpilot.selfdrive.modeld.constants import index_function, ModelConstants
 from openpilot.selfdrive.controls.radard import _LEAD_ACCEL_TAU
+from opendbc.car.ford.edge_tuning import EDGE_FOLLOW_GAP_PATH, get_edge_t_follow
 
 if __name__ == '__main__':  # generating code
   from acados.acados_template import AcadosModel, AcadosOcp, AcadosOcpSolver
@@ -53,7 +54,10 @@ T_IDXS = np.array(T_IDXS_LST)
 FCW_IDXS = T_IDXS < 5.0
 T_DIFFS = np.diff(T_IDXS, prepend=[0.])
 COMFORT_BRAKE = 2.5
-STOP_DISTANCE = 6.0
+STOP_DISTANCE = 5.0
+STOP_DISTANCE_LOW_FACTOR = 0.74  # 低速柔化停靠 3.7m（消除跟车红线紧绷感，比 Kavin 0.65/3.25m 更稳妥）
+STOP_DISTANCE_LOW_V_MIN = 3.5    # <= 12.6 km/h 使用满额低速缩放 (3.7m)
+STOP_DISTANCE_LOW_V_MAX = 10.0   # >= 36.0 km/h 恢复完整 5.0m（不推迟中高速减速）
 MIN_X_LEAD_FACTOR = 0.5
 
 # model/radar fusion
@@ -74,6 +78,8 @@ def get_jerk_factor(personality=log.LongitudinalPersonality.standard):
 
 
 def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
+  if os.path.exists(EDGE_FOLLOW_GAP_PATH):
+    return get_edge_t_follow()
   if personality in (log.LongitudinalPersonality.relaxed, log.LongitudinalPersonality.standard):
     return 1.45
   elif personality==log.LongitudinalPersonality.aggressive:
@@ -83,6 +89,10 @@ def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
 
 def get_stopped_equivalence_factor(v_lead, brake=COMFORT_BRAKE):
   return (v_lead**2) / (2 * brake)
+
+def get_low_speed_stop_offset(v_ego: float) -> float:
+  factor = float(np.interp(v_ego, [STOP_DISTANCE_LOW_V_MIN, STOP_DISTANCE_LOW_V_MAX], [STOP_DISTANCE_LOW_FACTOR, 1.0]))
+  return STOP_DISTANCE * (1.0 - factor)
 
 def get_safe_obstacle_distance(v_ego, t_follow):
   return (v_ego**2) / (2 * COMFORT_BRAKE) + t_follow * v_ego + STOP_DISTANCE
@@ -264,11 +274,17 @@ class LongitudinalMpc:
     for i in range(N):
       self.solver.cost_set(i, 'Zl', Zl)
 
-  def set_weights(self, prev_accel_constraint=True, personality=log.LongitudinalPersonality.standard):
+  def set_weights(self, prev_accel_constraint=True, personality=log.LongitudinalPersonality.standard, v_ego=None):
     jerk_factor = get_jerk_factor(personality)
-    a_change_cost = A_CHANGE_COST if prev_accel_constraint else 0
-    cost_weights = [X_EGO_OBSTACLE_COST, X_EGO_COST, V_EGO_COST, A_EGO_COST, jerk_factor * a_change_cost, jerk_factor * J_EGO_COST]
-    constraint_cost_weights = [LIMIT_COST, LIMIT_COST, LIMIT_COST, DANGER_ZONE_COST]
+    # 低速柔化距离红线并提高平顺权重，彻底消除低速跟车“坐摇摇车”拉扯感（>= 50 km/h 100% 恢复原版权重）
+    low_blend = float(np.interp(v_ego, [6.0, 14.0], [1.0, 0.0])) if (v_ego is not None and np.isfinite(v_ego)) else 0.0
+    x_obs_cost = X_EGO_OBSTACLE_COST * (1.0 - 0.40 * low_blend)
+    danger_cost = DANGER_ZONE_COST * (1.0 - 0.55 * low_blend)
+    j_ego_cost = J_EGO_COST * (1.0 + 1.40 * low_blend)
+    a_change_base = A_CHANGE_COST * (1.0 + 0.60 * low_blend)
+    a_change_cost = a_change_base if prev_accel_constraint else 0
+    cost_weights = [x_obs_cost, X_EGO_COST, V_EGO_COST, A_EGO_COST, jerk_factor * a_change_cost, jerk_factor * j_ego_cost]
+    constraint_cost_weights = [LIMIT_COST, LIMIT_COST, LIMIT_COST, danger_cost]
     self.set_cost_weights(cost_weights, constraint_cost_weights)
 
   def set_cur_state(self, v, a):
@@ -352,7 +368,8 @@ class LongitudinalMpc:
 
     self.params[:,0] = ACCEL_MIN
     self.params[:,1] = ACCEL_MAX
-    self.params[:,2] = np.min(x_obstacles, axis=1)
+    stop_offset = get_low_speed_stop_offset(float(self.x0[1]))
+    self.params[:,2] = np.min(x_obstacles, axis=1) + stop_offset
     self.params[:,3] = np.copy(self.a_prev)
     self.params[:,4] = t_follow
     self.params[:,5] = LEAD_DANGER_FACTOR

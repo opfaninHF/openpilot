@@ -45,11 +45,12 @@ class FordSafetyFlags(IntFlag):
 
 
 class FordFlags(IntFlag):
-  # Detected flags
-  HAS_BSM = 2  # blind spot monitoring
-
   # Static flags
   CANFD = 1
+  ALT_STEER_ANGLE = 2
+
+  # Detected flags
+  HAS_BSM = 4  # blind spot monitoring
 
 
 class RADAR:
@@ -123,6 +124,11 @@ class CAR(Platforms):
   FORD_BRONCO_SPORT_MK1 = FordPlatformConfig(
     [FordCarDocs("Ford Bronco Sport 2021-24")],
     CarSpecs(wheelbase=2.67, steerRatio=17.7),
+  )
+  FORD_EDGE_MK2 = FordPlatformConfig(
+    [FordCarDocs("Ford Edge 2022")],
+    CarSpecs(wheelbase=2.85, steerRatio=15.3),
+    flags=FordFlags.ALT_STEER_ANGLE,
   )
   FORD_ESCAPE_MK4 = FordPlatformConfig(
     [
