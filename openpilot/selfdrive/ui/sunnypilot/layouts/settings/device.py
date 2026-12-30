@@ -4,17 +4,42 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import os
 from openpilot.selfdrive.ui.layouts.settings.device import DeviceLayout
+from openpilot.selfdrive.ui.soundd import read_edge_alert_volume_pct, EDGE_ALERT_VOLUME_PATH
+from openpilot.selfdrive.selfdrived.beep import read_edge_beep_enabled, EDGE_BEEP_ENABLED_PATH
 from openpilot.selfdrive.ui.onroad.cabin_camera_dialog import CabinCameraDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.common.hardware import HARDWARE
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.sunnypilot.widgets.list_view import option_item_sp, multiple_button_item_sp, button_item_sp, \
-  dual_button_item_sp, Spacer
+  dual_button_item_sp, toggle_item_sp, Spacer
 from openpilot.system.ui.widgets import DialogResult
 from openpilot.system.ui.widgets.button import ButtonStyle
 from openpilot.system.ui.widgets.confirm_dialog import alert_dialog, ConfirmDialog
+
+EDGE_VOLUME_PRESETS = (5, 10, 20, 50, 100)
+
+
+def _write_edge_alert_volume_pct(idx: int) -> None:
+  pct = EDGE_VOLUME_PRESETS[int(idx) % len(EDGE_VOLUME_PRESETS)]
+  tmp = EDGE_ALERT_VOLUME_PATH + ".tmp"
+  with open(tmp, "w", encoding="utf-8") as f:
+    f.write(str(pct))
+  os.replace(tmp, EDGE_ALERT_VOLUME_PATH)
+
+
+def _read_edge_volume_idx() -> int:
+  pct = read_edge_alert_volume_pct()
+  return min(range(len(EDGE_VOLUME_PRESETS)), key=lambda i: abs(EDGE_VOLUME_PRESETS[i] - pct))
+
+
+def _write_edge_beep_enabled(state: bool) -> None:
+  tmp = EDGE_BEEP_ENABLED_PATH + ".tmp"
+  with open(tmp, "w", encoding="utf-8") as f:
+    f.write("1" if state else "0")
+  os.replace(tmp, EDGE_BEEP_ENABLED_PATH)
 from openpilot.system.ui.widgets.list_view import text_item
 from openpilot.system.ui.widgets.scroller_tici import LineSeparator
 
@@ -101,6 +126,23 @@ class DeviceLayoutSP(DeviceLayout):
       right_callback=self._reset_settings
     )
 
+    self._alert_volume_buttons = multiple_button_item_sp(
+      title=lambda: "报警与提示音量",
+      description=lambda: "同步调节扬声器与硬件蜂鸣器音量（5% 极轻 / 20% 柔和 / 50% 默认；紧急报警保留最低底限），约 0.5 秒生效。",
+      buttons=[f"{p}%" for p in EDGE_VOLUME_PRESETS],
+      selected_index=_read_edge_volume_idx(),
+      button_width=155,
+      callback=_write_edge_alert_volume_pct,
+      inline=False,
+    )
+
+    self._beep_toggle = toggle_item_sp(
+      title=lambda: "硬件蜂鸣器 (Alert Beeper)",
+      description=lambda: "关闭后不再通过主板蜂鸣器（GPIO42）发声，仅用扬声器；开启时将随上方音量联动变轻。",
+      initial_state=read_edge_beep_enabled(),
+      callback=_write_edge_beep_enabled,
+    )
+
     self._power_buttons = dual_button_item_sp(
       left_text=lambda: tr("Reboot"),
       right_text=lambda: tr("Power Off"),
@@ -118,6 +160,10 @@ class DeviceLayoutSP(DeviceLayout):
       self._reset_calib_btn,
       LineSeparator(),
       button_item_sp(lambda: tr("Change Language"), lambda: tr("CHANGE"), callback=self._show_language_dialog),
+      LineSeparator(),
+      self._alert_volume_buttons,
+      LineSeparator(),
+      self._beep_toggle,
       LineSeparator(),
       self._device_wake_mode,
       LineSeparator(),
@@ -216,6 +262,8 @@ class DeviceLayoutSP(DeviceLayout):
     )
 
     # Offroad only buttons
+    self._alert_volume_buttons.action_item.set_selected_button(_read_edge_volume_idx())
+
     self._quiet_mode_and_dcam.action_item.right_button.set_enabled(ui_state.is_offroad())
     self._reg_and_training.action_item.left_button.set_enabled(ui_state.is_offroad())
     self._reg_and_training.action_item.right_button.set_enabled(ui_state.is_offroad())

@@ -37,8 +37,13 @@ class CarInterface(CarInterfaceBase):
     ret.steerLimitTimer = 1.0
     ret.steerAtStandstill = True
 
-    ret.longitudinalTuning.kiBP = [0.]
-    ret.longitudinalTuning.kiV = [0.5]
+    if candidate == 'FORD_EDGE_MK2':
+      # 锐界专属柔和随速积分：抑制低速液压建压延迟期间的积分饱和过冲与点头
+      ret.longitudinalTuning.kiBP = [0., 5., 15.]
+      ret.longitudinalTuning.kiV = [0.20, 0.30, 0.40]
+    else:
+      ret.longitudinalTuning.kiBP = [0.]
+      ret.longitudinalTuning.kiV = [0.5]
 
     if not ret.radarUnavailable and DBC[candidate][Bus.radar] == RADAR.DELPHI_MRR:
       # average of 33.3 Hz radar timestep / 4 scan modes = 60 ms
@@ -55,6 +60,8 @@ class CarInterface(CarInterfaceBase):
     if alpha_long or not ret.radarUnavailable:
       ret.safetyConfigs[-1].safetyParam |= FordSafetyFlags.LONG_CONTROL.value
       ret.openpilotLongitudinalControl = True
+
+    # 2021 CN Edge MK2 has Yaw_Data_FD1 counter increments of 1
 
     if ret.flags & FordFlags.CANFD:
       ret.safetyConfigs[-1].safetyParam |= FordSafetyFlags.CANFD.value

@@ -12,8 +12,8 @@ function agnos_init {
   # set success flag for current boot slot
   sudo abctl --set_success
 
-  # Check if AGNOS update is required
-  if [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
+  # C3XL safety lock: never auto-flash official Comma AGNOS onto C3XL hardware
+  if false && [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
     AGNOS_PY="$DIR/openpilot/common/hardware/comma/agnos.py"
     MANIFEST="$DIR/openpilot/system/hardware/comma/agnos.json"
     if grep -q "comma tici" /sys/firmware/devicetree/base/model; then
@@ -73,7 +73,7 @@ function launch {
 
   # handle pythonpath
   ln -sfn "$(pwd)" /data/pythonpath
-  export PYTHONPATH="$PWD"
+  export PYTHONPATH="/data/sp_deps:$PWD"
 
   # submodule package symlinks for PYTHONPATH imports on device.
   # on PC these come from editable installs via pyproject.toml / uv.

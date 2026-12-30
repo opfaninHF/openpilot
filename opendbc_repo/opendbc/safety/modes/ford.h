@@ -87,6 +87,19 @@ static bool ford_get_quality_flag_valid(const CANPacket_t *msg) {
 
 #define FORD_CANFD_INACTIVE_CURVATURE_RATE 1024U
 
+#define FORD_CURVATURE_MIN -0.02f
+#define FORD_CURVATURE_MAX 0.02f
+#define FORD_CURVATURE_RATE_MIN -0.001024f
+#define FORD_CURVATURE_RATE_MAX 0.00102375f
+#define FORD_PATH_OFFSET_MIN -1.0f
+#define FORD_PATH_OFFSET_MAX 1.0f
+#define FORD_PATH_ANGLE_MIN -0.25f
+#define FORD_PATH_ANGLE_MAX 0.25f
+#define FORD_DBC_PATH_ANGLE_MIN -0.5f
+#define FORD_DBC_PATH_ANGLE_MAX 0.5235f
+#define FORD_BP_SHADOW_MAX_ANGLE_ERROR 400
+#define FORD_BP_SHADOW_CURVATURE_TO_CAN(raw) ((int)((float)(raw) * 0.05f))
+
 static const CurvatureSteeringLimits FORD_STEERING_LIMITS = {
   .max_curvature = 1000,              // 0.02 rad/m * curvature_to_can
   .curvature_to_can = 50000.0f,       // CAN units per rad/m
@@ -95,6 +108,91 @@ static const CurvatureSteeringLimits FORD_STEERING_LIMITS = {
   .curvature_error_min_speed = 10.0f,  // m/s
   .max_steer_power = 0,               // disabled, Ford has no steed power signal
 };
+
+static const AngleSteeringLimits FORD_PATH_ANGLE_LIMITS = {
+  .max_angle = 1000,
+  .angle_deg_to_can = 2000.0f,        // 1 / 0.0005 rad to CAN
+  .angle_rate_up_lookup = {
+    .x = {10.0f, 15.0f, 25.0f},
+    .y = {0.0561f, 0.04335f, 0.00918f},
+  },
+  .angle_rate_down_lookup = {
+    .x = {10.0f, 15.0f, 25.0f},
+    .y = {0.0561f, 0.04335f, 0.00918f},
+  },
+  .frequency = 20U,
+};
+
+static const AngleSteeringLimits FORD_PATH_OFFSET_LIMITS = {
+  .max_angle = 100,                   // 1.0 m * 100
+  .angle_deg_to_can = 100.0f,
+  .angle_rate_up_lookup = {
+    .x = {5.0f, 15.0f, 25.0f},
+    .y = {0.05f, 0.025f, 0.01f},
+  },
+  .angle_rate_down_lookup = {
+    .x = {5.0f, 15.0f, 25.0f},
+    .y = {0.05f, 0.025f, 0.01f},
+  },
+  .frequency = 20U,
+};
+
+static const AngleSteeringLimits FORD_CURVATURE_RATE_LIMITS_CAN = {
+  .max_angle = 100,
+  .angle_deg_to_can = 4000000.0f,
+  .angle_rate_up_lookup = {
+    .x = {5.0f, 15.0f, 25.0f},
+    .y = {0.05f, 0.025f, 0.01f},
+  },
+  .angle_rate_down_lookup = {
+    .x = {5.0f, 15.0f, 25.0f},
+    .y = {0.05f, 0.025f, 0.01f},
+  },
+  .frequency = 20U,
+};
+
+static const AngleSteeringLimits FORD_CURVATURE_RATE_LIMITS_CANFD = {
+  .max_angle = 100,
+  .angle_deg_to_can = 1000000.0f,
+  .angle_rate_up_lookup = {
+    .x = {5.0f, 15.0f, 25.0f},
+    .y = {0.05f, 0.025f, 0.01f},
+  },
+  .angle_rate_down_lookup = {
+    .x = {5.0f, 15.0f, 25.0f},
+    .y = {0.05f, 0.025f, 0.01f},
+  },
+  .frequency = 20U,
+};
+
+// Ford 4-signal state lives inside SafetyState for lockstep dual-copy redundancy.
+
+static bool ford_signal_roc_checks(int desired_val, int *desired_last, bool steer_control_enabled, const AngleSteeringLimits limits) {
+  bool violation = false;
+  if (steer_control_enabled) {
+    float speed = vehicle_speed_ms(safety.vehicle_speed.min) - 1.0f;
+    int delta_roc = (int)(safety_interpolate(limits.angle_rate_up_lookup, speed) * limits.angle_deg_to_can) + 1;
+    int highest_desired = *desired_last + delta_roc;
+    int lowest_desired = *desired_last - delta_roc;
+    violation |= safety_max_limit_check(desired_val, highest_desired, lowest_desired);
+  }
+  *desired_last = desired_val;
+  if (!steer_control_enabled) {
+    violation |= (desired_val != 0);
+  }
+  return violation;
+}
+
+static bool ford_shadow_curvature_error_check(int desired_curvature, bool steer_control_enabled) {
+  bool violation = false;
+  if (steer_control_enabled &&
+      (vehicle_speed_ms(safety.vehicle_speed.values[0]) > FORD_STEERING_LIMITS.curvature_error_min_speed)) {
+    int lowest_allowed = safety.curvature_state.meas.min - FORD_BP_SHADOW_MAX_ANGLE_ERROR - 1;
+    int highest_allowed = safety.curvature_state.meas.max + FORD_BP_SHADOW_MAX_ANGLE_ERROR + 1;
+    violation = safety_max_limit_check(desired_curvature, highest_allowed, lowest_allowed);
+  }
+  return violation;
+}
 
 static void ford_rx_hook(const CANPacket_t *msg) {
   // Update in motion state from standstill signal
@@ -221,6 +319,8 @@ static bool ford_tx_hook(const CANPacket_t *msg) {
     if (action != 0U) {
       tx = false;
     }
+    safety.ford_bp_angle_mode_engaged = (msg->data[4] & 0x1U) != 0U;
+    safety.ford_bp_shadow_curvature_raw = (int)(int16_t)(((uint16_t)msg->data[5] << 8U) | (uint16_t)msg->data[6]);
   }
 
   // Safety check for LateralMotionControl action
@@ -232,13 +332,45 @@ static bool ford_tx_hook(const CANPacket_t *msg) {
     uint32_t raw_path_angle = GET_BYTES_BE(msg, 3, 2) >> 5;
     uint32_t raw_path_offset = GET_BYTES_BE(msg, 5, 2) >> 6;
 
-    // These signals are not yet tested with the current safety limits
-    bool violation = (raw_curvature_rate != FORD_INACTIVE_CURVATURE_RATE) || (raw_path_angle != FORD_INACTIVE_PATH_ANGLE) || (raw_path_offset != FORD_INACTIVE_PATH_OFFSET);
+    int desired_curvature = from_offset(raw_curvature, FORD_INACTIVE_CURVATURE);
+    int desired_curvature_rate = from_offset(raw_curvature_rate, FORD_INACTIVE_CURVATURE_RATE);
+    int desired_path_offset = from_offset(raw_path_offset, FORD_INACTIVE_PATH_OFFSET);
+    int desired_path_angle = from_offset(raw_path_angle, FORD_INACTIVE_PATH_ANGLE);
 
-    // Check angle error and steer_control_enabled
-    int desired_curvature = from_offset(raw_curvature, FORD_INACTIVE_CURVATURE);  // /FORD_STEERING_LIMITS.curvature_to_can to get real curvature
-    const bool curvature_violation = steer_curvature_cmd_checks(desired_curvature, 0, steer_control_enabled, FORD_STEERING_LIMITS);
-    violation = violation || curvature_violation;
+    bool violation = false;
+    int curvature_min_can = (int)(FORD_CURVATURE_MIN * FORD_STEERING_LIMITS.curvature_to_can);
+    int curvature_max_can = (int)(FORD_CURVATURE_MAX * FORD_STEERING_LIMITS.curvature_to_can);
+    violation |= (desired_curvature < curvature_min_can) || (desired_curvature > curvature_max_can);
+
+    int curvature_rate_min_can = (int)(FORD_CURVATURE_RATE_MIN * FORD_CURVATURE_RATE_LIMITS_CAN.angle_deg_to_can);
+    int curvature_rate_max_can = (int)(FORD_CURVATURE_RATE_MAX * FORD_CURVATURE_RATE_LIMITS_CAN.angle_deg_to_can);
+    violation |= (desired_curvature_rate < curvature_rate_min_can) || (desired_curvature_rate > curvature_rate_max_can);
+
+    int path_offset_min_can = (int)(FORD_PATH_OFFSET_MIN * FORD_PATH_OFFSET_LIMITS.angle_deg_to_can);
+    int path_offset_max_can = (int)(FORD_PATH_OFFSET_MAX * FORD_PATH_OFFSET_LIMITS.angle_deg_to_can);
+    violation |= (desired_path_offset < path_offset_min_can) || (desired_path_offset > path_offset_max_can);
+
+    float path_angle_min_phys = safety.ford_bp_angle_mode_engaged ? FORD_DBC_PATH_ANGLE_MIN : FORD_PATH_ANGLE_MIN;
+    float path_angle_max_phys = safety.ford_bp_angle_mode_engaged ? FORD_DBC_PATH_ANGLE_MAX : FORD_PATH_ANGLE_MAX;
+    int path_angle_min_can = (int)(path_angle_min_phys * FORD_PATH_ANGLE_LIMITS.angle_deg_to_can);
+    int path_angle_max_can = (int)(path_angle_max_phys * FORD_PATH_ANGLE_LIMITS.angle_deg_to_can);
+    violation |= (desired_path_angle < path_angle_min_can) || (desired_path_angle > path_angle_max_can);
+
+    bool curvature_violation = steer_curvature_cmd_checks(desired_curvature, 0, steer_control_enabled, FORD_STEERING_LIMITS);
+    if ((desired_curvature != 0) || !safety.ford_bp_angle_mode_engaged) {
+      violation |= curvature_violation;
+    } else {
+      violation |= steer_control_enabled && !(safety.controls_allowed || safety.controls_allowed_lateral);
+    }
+
+    if ((desired_curvature == 0) && safety.ford_bp_angle_mode_engaged) {
+      int shadow_curvature_can = FORD_BP_SHADOW_CURVATURE_TO_CAN(safety.ford_bp_shadow_curvature_raw);
+      violation |= ford_shadow_curvature_error_check(shadow_curvature_can, steer_control_enabled);
+    }
+
+    violation |= ford_signal_roc_checks(desired_path_angle, &safety.ford_desired_path_angle_last, steer_control_enabled, FORD_PATH_ANGLE_LIMITS);
+    violation |= ford_signal_roc_checks(desired_path_offset, &safety.ford_desired_path_offset_last, steer_control_enabled, FORD_PATH_OFFSET_LIMITS);
+    violation |= ford_signal_roc_checks(desired_curvature_rate, &safety.ford_desired_curvature_rate_last, steer_control_enabled, FORD_CURVATURE_RATE_LIMITS_CAN);
 
     if (violation) {
       tx = false;
@@ -254,13 +386,45 @@ static bool ford_tx_hook(const CANPacket_t *msg) {
     uint32_t raw_path_angle = (GET_BYTES_BE(msg, 3, 2) >> 2) & 0x7FFU;
     unsigned int raw_path_offset = GET_BYTES_BE(msg, 4, 2) & 0x3FFU;
 
-    // These signals are not yet tested with the current safety limits
-    bool violation = (raw_curvature_rate != FORD_CANFD_INACTIVE_CURVATURE_RATE) || (raw_path_angle != FORD_INACTIVE_PATH_ANGLE) || (raw_path_offset != FORD_INACTIVE_PATH_OFFSET);
+    int desired_curvature = from_offset(raw_curvature, FORD_INACTIVE_CURVATURE);
+    int desired_curvature_rate = from_offset(raw_curvature_rate, FORD_CANFD_INACTIVE_CURVATURE_RATE);
+    int desired_path_offset = from_offset(raw_path_offset, FORD_INACTIVE_PATH_OFFSET);
+    int desired_path_angle = from_offset(raw_path_angle, FORD_INACTIVE_PATH_ANGLE);
 
-    // Check angle error and steer_control_enabled
-    int desired_curvature = from_offset(raw_curvature, FORD_INACTIVE_CURVATURE);  // /FORD_STEERING_LIMITS.curvature_to_can to get real curvature
-    const bool curvature_violation = steer_curvature_cmd_checks(desired_curvature, 0, steer_control_enabled, FORD_STEERING_LIMITS);
-    violation = violation || curvature_violation;
+    bool violation = false;
+    int curvature_min_can = (int)(FORD_CURVATURE_MIN * FORD_STEERING_LIMITS.curvature_to_can);
+    int curvature_max_can = (int)(FORD_CURVATURE_MAX * FORD_STEERING_LIMITS.curvature_to_can);
+    violation |= (desired_curvature < curvature_min_can) || (desired_curvature > curvature_max_can);
+
+    int curvature_rate_min_can = (int)(FORD_CURVATURE_RATE_MIN * FORD_CURVATURE_RATE_LIMITS_CANFD.angle_deg_to_can);
+    int curvature_rate_max_can = (int)(FORD_CURVATURE_RATE_MAX * FORD_CURVATURE_RATE_LIMITS_CANFD.angle_deg_to_can);
+    violation |= (desired_curvature_rate < curvature_rate_min_can) || (desired_curvature_rate > curvature_rate_max_can);
+
+    int path_offset_min_can = (int)(FORD_PATH_OFFSET_MIN * FORD_PATH_OFFSET_LIMITS.angle_deg_to_can);
+    int path_offset_max_can = (int)(FORD_PATH_OFFSET_MAX * FORD_PATH_OFFSET_LIMITS.angle_deg_to_can);
+    violation |= (desired_path_offset < path_offset_min_can) || (desired_path_offset > path_offset_max_can);
+
+    float path_angle_min_phys = safety.ford_bp_angle_mode_engaged ? FORD_DBC_PATH_ANGLE_MIN : FORD_PATH_ANGLE_MIN;
+    float path_angle_max_phys = safety.ford_bp_angle_mode_engaged ? FORD_DBC_PATH_ANGLE_MAX : FORD_PATH_ANGLE_MAX;
+    int path_angle_min_can = (int)(path_angle_min_phys * FORD_PATH_ANGLE_LIMITS.angle_deg_to_can);
+    int path_angle_max_can = (int)(path_angle_max_phys * FORD_PATH_ANGLE_LIMITS.angle_deg_to_can);
+    violation |= (desired_path_angle < path_angle_min_can) || (desired_path_angle > path_angle_max_can);
+
+    bool curvature_violation = steer_curvature_cmd_checks(desired_curvature, 0, steer_control_enabled, FORD_STEERING_LIMITS);
+    if ((desired_curvature != 0) || !safety.ford_bp_angle_mode_engaged) {
+      violation |= curvature_violation;
+    } else {
+      violation |= steer_control_enabled && !(safety.controls_allowed || safety.controls_allowed_lateral);
+    }
+
+    if ((desired_curvature == 0) && safety.ford_bp_angle_mode_engaged) {
+      int shadow_curvature_can = FORD_BP_SHADOW_CURVATURE_TO_CAN(safety.ford_bp_shadow_curvature_raw);
+      violation |= ford_shadow_curvature_error_check(shadow_curvature_can, steer_control_enabled);
+    }
+
+    violation |= ford_signal_roc_checks(desired_path_angle, &safety.ford_desired_path_angle_last, steer_control_enabled, FORD_PATH_ANGLE_LIMITS);
+    violation |= ford_signal_roc_checks(desired_path_offset, &safety.ford_desired_path_offset_last, steer_control_enabled, FORD_PATH_OFFSET_LIMITS);
+    violation |= ford_signal_roc_checks(desired_curvature_rate, &safety.ford_desired_curvature_rate_last, steer_control_enabled, FORD_CURVATURE_RATE_LIMITS_CANFD);
 
     if (violation) {
       tx = false;
@@ -271,6 +435,12 @@ static bool ford_tx_hook(const CANPacket_t *msg) {
 }
 
 static safety_config ford_init(uint16_t param) {
+  safety.ford_desired_path_angle_last = 0;
+  safety.ford_desired_path_offset_last = 0;
+  safety.ford_desired_curvature_rate_last = 0;
+  safety.ford_bp_angle_mode_engaged = false;
+  safety.ford_bp_shadow_curvature_raw = 0;
+
   // warning: quality flags are not yet checked in openpilot's CAN parser,
   // this may be the cause of blocked messages
   static const RxCheck ford_rx_checks[] = {
@@ -280,6 +450,20 @@ static safety_config ford_init(uint16_t param) {
     // It has been confirmed that the Bronco Sport's camera only disallows ACC for bad quality flags, not counters or checksums, so we match that
     {.msg = {{FORD_EngVehicleSpThrottle2, 0, 8, 50U, .ignore_checksum = true, .ignore_counter = true}, { 0 }, { 0 }}},
     {.msg = {{FORD_Yaw_Data_FD1, 0, 8, 100U, .max_counter = 255U}, { 0 }, { 0 }}},
+    // These messages have no counter or checksum
+    {.msg = {{FORD_EngBrakeData, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{FORD_EngVehicleSpThrottle, 0, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{FORD_DesiredTorqBrk, 0, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{FORD_Steering_Data_FD1, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+  };
+
+  static RxCheck ford_rx_checks_yaw_counter_step_5[] = {
+    {.msg = {{FORD_BrakeSysFeatures, 0, 8, 50U, .max_counter = 15U}, { 0 }, { 0 }}},
+    // FORD_EngVehicleSpThrottle2 has a counter that either randomly skips or by 2, likely ECU bug
+    // Some hybrid models also experience a bug where this checksum mismatches for one or two frames under heavy acceleration with ACC
+    // It has been confirmed that the Bronco Sport's camera only disallows ACC for bad quality flags, not counters or checksums, so we match that
+    {.msg = {{FORD_EngVehicleSpThrottle2, 0, 8, 50U, .ignore_checksum = true, .ignore_counter = true}, { 0 }, { 0 }}},
+    {.msg = {{FORD_Yaw_Data_FD1, 0, 8, 100U, .max_counter = 255U, .counter_step = 5U}, { 0 }, { 0 }}},
     // These messages have no counter or checksum
     {.msg = {{FORD_EngBrakeData, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{FORD_EngVehicleSpThrottle, 0, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
@@ -314,17 +498,29 @@ static safety_config ford_init(uint16_t param) {
   };
 
   const uint16_t FORD_PARAM_CANFD = 2;
+  const uint16_t FORD_PARAM_YAW_COUNTER_STEP_5 = 4;
   const bool ford_canfd = GET_FLAG(param, FORD_PARAM_CANFD);
+  const bool ford_yaw_counter_step_5 = GET_FLAG(param, FORD_PARAM_YAW_COUNTER_STEP_5);
 
   safety_config ret;
   if (ford_canfd) {
-    ret = BUILD_SAFETY_CFG(ford_rx_checks, FORD_CANFD_STOCK_TX_MSGS);
+    if (ford_yaw_counter_step_5) {
+      ret = BUILD_SAFETY_CFG(ford_rx_checks_yaw_counter_step_5, FORD_CANFD_STOCK_TX_MSGS);
+    } else {
+      ret = BUILD_SAFETY_CFG(ford_rx_checks, FORD_CANFD_STOCK_TX_MSGS);
+    }
 #ifdef ALLOW_DEBUG
     const uint16_t FORD_PARAM_LONGITUDINAL = 1;
     if (GET_FLAG(param, FORD_PARAM_LONGITUDINAL)) {
-      ret = BUILD_SAFETY_CFG(ford_rx_checks, FORD_CANFD_LONG_TX_MSGS);
+      if (ford_yaw_counter_step_5) {
+        ret = BUILD_SAFETY_CFG(ford_rx_checks_yaw_counter_step_5, FORD_CANFD_LONG_TX_MSGS);
+      } else {
+        ret = BUILD_SAFETY_CFG(ford_rx_checks, FORD_CANFD_LONG_TX_MSGS);
+      }
     }
 #endif
+  } else if (ford_yaw_counter_step_5) {
+    ret = BUILD_SAFETY_CFG(ford_rx_checks_yaw_counter_step_5, FORD_LONG_TX_MSGS);
   } else {
     ret = BUILD_SAFETY_CFG(ford_rx_checks, FORD_LONG_TX_MSGS);
   }

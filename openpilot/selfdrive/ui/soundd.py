@@ -16,6 +16,35 @@ from openpilot.common.hardware import HARDWARE
 
 from openpilot.sunnypilot.selfdrive.ui.quiet_mode import QuietMode
 
+import os
+
+EDGE_ALERT_VOLUME_PATH = "/data/params/edge_alert_volume"
+EDGE_ALERT_VOLUME_DEFAULT_PCT = 50
+EDGE_ALERT_VOLUME_MIN_PCT = 5
+EDGE_ALERT_VOLUME_MAX_PCT = 100
+CRITICAL_VOLUME_FLOOR = 0.15
+
+CRITICAL_ALERTS = {
+  log.SelfdriveState.AudibleAlert.warningSoft,
+  log.SelfdriveState.AudibleAlert.warningImmediateSystem,
+  log.SelfdriveState.AudibleAlert.warningImmediateUser,
+  log.SelfdriveState.AudibleAlert.promptDistracted,
+}
+
+
+def read_edge_alert_volume_pct() -> int:
+  try:
+    with open(EDGE_ALERT_VOLUME_PATH, "r", encoding="utf-8") as f:
+      pct = int(f.read().strip())
+      return max(EDGE_ALERT_VOLUME_MIN_PCT, min(EDGE_ALERT_VOLUME_MAX_PCT, pct))
+  except (OSError, ValueError):
+    return EDGE_ALERT_VOLUME_DEFAULT_PCT
+
+
+def read_edge_alert_volume_scale() -> float:
+  # Perceptual power curve: 5%->0.0045, 10%->0.0158, 20%->0.0552, 50%->0.287, 100%->1.0
+  return (read_edge_alert_volume_pct() / 100.0) ** 1.8
+
 SAMPLE_RATE = 48000
 SAMPLE_BUFFER = 4096 # (approx 100ms)
 MAX_VOLUME = 1.0
@@ -83,6 +112,7 @@ class Soundd(QuietMode):
 
     self.current_alert = AudibleAlert.none
     self.current_volume = MIN_VOLUME
+    self.volume_scale = read_edge_alert_volume_scale()
     self.current_sound_frame = 0
 
     self.ramp_start_volume = MIN_VOLUME
@@ -92,6 +122,7 @@ class Soundd(QuietMode):
     self.pending_stop = False
 
     self.spl_filter_weighted = FirstOrderFilter(0, 2.5, FILTER_DT, initialized=False)
+    self._last_spl_ts = 0.0
 
   def load_sounds(self):
     self.loaded_sounds: dict[int, np.ndarray] = {}
@@ -133,7 +164,8 @@ class Soundd(QuietMode):
           self.pending_stop = False
           break
 
-    return ret * self.current_volume
+    effective_scale = max(self.volume_scale, CRITICAL_VOLUME_FLOOR) if self.current_alert in CRITICAL_ALERTS else self.volume_scale
+    return ret * (self.current_volume * effective_scale)
 
   def callback(self, data_out: np.ndarray, frames: int, time, status) -> None:
     if status:
@@ -195,12 +227,18 @@ class Soundd(QuietMode):
         sm.update(0)
 
         self.load_param()
+        if self._frame % 10 == 0:
+          self.volume_scale = read_edge_alert_volume_scale()
 
         # freeze volume during alerts to avoid mic feedback increasing volume
         if sm.updated['soundPressure']:
+          self._last_spl_ts = time.monotonic()
           self.spl_filter_weighted.update(sm["soundPressure"].soundPressureWeightedDb)
           if self.current_alert == AudibleAlert.none:
             self.current_volume = self.calculate_volume(float(self.spl_filter_weighted.x))
+        elif self.current_alert == AudibleAlert.none and (time.monotonic() - self._last_spl_ts) > 1.0:
+          # Without micd active, prevent immediate-warning ramp from latching at MAX_VOLUME forever
+          self.current_volume = MIN_VOLUME
 
         self.get_audible_alert(sm)
 

@@ -4806,5 +4806,15 @@
       "2023"
     ],
     "package": "Adaptive Cruise Control (ACC) & Lane Assist"
+  },
+  "Ford Edge 2022": {
+    "platform": "FORD_EDGE_MK2",
+    "make": "Ford",
+    "brand": "ford",
+    "model": "Edge",
+    "year": [
+      "2022"
+    ],
+    "package": "Co-Pilot360 Assist+"
   }
 }

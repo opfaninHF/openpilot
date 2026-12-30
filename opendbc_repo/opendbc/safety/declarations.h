@@ -31,8 +31,11 @@
 //#define SAFETY_FAW 26U  // deprecated
 #define SAFETY_BODY 27U
 #define SAFETY_HYUNDAI_CANFD 28U
+#define SAFETY_VOLKSWAGEN_MQBEVO 29U
 #define SAFETY_RIVIAN 33U
 #define SAFETY_VOLKSWAGEN_MEB 34U
+#define SAFETY_VOLVO 36U
+#define SAFETY_GWM 39U
 
 // Safety modes available only in debug builds
 #ifdef ALLOW_DEBUG
@@ -191,6 +194,7 @@ typedef struct {
   const bool ignore_checksum : 1;     // checksum check is not performed when set to true
   const bool ignore_counter : 1;      // counter check is not performed when set to true
   const unsigned int max_counter : 8; // maximum value of the counter, nonzero exactly when the counter is checked
+  const unsigned int counter_step : 8; // counter increment per message, 0 means 1
   const bool ignore_quality_flag : 1; // true if quality flag check is skipped
   const bool ignore_frequency_check : 1; // true if the 10Hz minimum is skipped, lag threshold scales with frequency
 } CanMsgCheck;
@@ -302,6 +306,15 @@ typedef struct {
   uint8_t cruise_button_prev;
   bool safety_rx_checks_invalid;
 
+  // GWM Tank/Raptor per-copy runtime state
+  bool gwm_ap_enable_prev;
+  bool gwm_ap_enable_armed;
+  bool gwm_acc_tx_active;
+  uint32_t gwm_acc_last_tx_us;
+  bool gwm_steer_tx_active;
+  uint32_t gwm_steer_last_tx_us;
+  bool gwm_stock_holds_control;
+
   // for safety modes with torque steering control
   int desired_torque_last;       // last desired steer torque
   int rt_torque_last;            // last desired torque for real time check
@@ -356,6 +369,13 @@ typedef struct {
   // sunnypilot
   int gas_interceptor_prev;
 
+  // Ford BluePilot 4-signal lateral state (lockstep per-copy safe)
+  int ford_desired_path_angle_last;
+  int ford_desired_path_offset_last;
+  int ford_desired_curvature_rate_last;
+  int ford_bp_shadow_curvature_raw;
+  bool ford_bp_angle_mode_engaged;
+
   // MADS, see sunnypilot/mads.h
   ButtonState mads_button_press;
   MADSState m_mads_state;
@@ -375,7 +395,33 @@ typedef struct {
 
   GmHardware gm_hw;
   const LongitudinalLimits *gm_long_limits;
+  const TorqueSteeringLimits *gm_steer_limits;
   bool gm_pcm_cruise;
+  // test GM customizations
+  bool gm_cam_long;
+  bool gm_sdgm;
+  bool gm_ascm_int;
+  bool gm_force_ascm;
+  bool gm_force_brake_c9;
+  bool gm_panda_3d1_sched;
+  bool gm_panda_paddle_sched;
+  bool gm_bolt_2022_pedal;
+  bool gm_remote_start_boots_comma;
+  bool gm_alt_brake;
+  bool gm_volt_cc_gateway;
+  bool gm_volt_auto_hold;
+  bool gm_volt_one_pedal;
+  bool gm_cc_long;
+  bool gm_has_acc;
+  bool gm_pedal_long;
+  bool gm_3d1_spoof_valid;
+  bool gm_3d1_internal_tx;
+  uint8_t gm_3d1_spoof_data[8];
+  uint32_t gm_3d1_next_tx_us;
+  uint32_t gm_3d1_expected_stock_us;
+  uint32_t gm_3d1_last_stock_us;
+  bool gm_3d1_phase_locked;
+  bool gm_paddle_internal_tx;
 
   bool honda_alt_brake_msg;
   bool honda_bosch_long;
@@ -398,6 +444,7 @@ typedef struct {
   bool nissan_alt_eps;
 
   bool subaru_gen2;
+  bool subaru_longitudinal;  // test: Subaru OP longitudinal control
   bool subaru_pg_reversed_driver_torque;
 
   bool tesla_longitudinal;
@@ -411,6 +458,7 @@ typedef struct {
 
   bool volkswagen_longitudinal;
   bool volkswagen_meb_alt_crc;
+  bool volkswagen_disable_radar;  // test: MQB EVO disable radar
 
   // sunnypilot
   uint16_t current_safety_param_sp;

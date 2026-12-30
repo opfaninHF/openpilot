@@ -1,12 +1,38 @@
 #!/usr/bin/env python3
+import os
 import openpilot.cereal.messaging as messaging
+from openpilot.cereal import log
 from openpilot.common.params import Params
-from openpilot.common.realtime import config_realtime_process
+from openpilot.common.realtime import Ratekeeper, config_realtime_process
 from openpilot.selfdrive.monitoring.policy import DriverMonitoring
+
+
+def _dmonitoringd_no_driver_loop():
+  # C3XL has no cabin camera (DISABLE_DRIVER=1): emit a clean 20Hz valid heartbeat
+  # so selfdrived's commIssue health checks remain active without DM nags/lockouts.
+  pm = messaging.PubMaster(['driverMonitoringState'])
+  rk = Ratekeeper(20, print_delay_threshold=None)
+  while True:
+    msg = messaging.new_message('driverMonitoringState', valid=True)
+    dms = msg.driverMonitoringState
+    dms.lockout = False
+    dms.alwaysOnLockout = False
+    dms.alertLevel = log.DriverMonitoringState.AlertLevel.none
+    dms.activePolicy = log.DriverMonitoringState.MonitoringPolicy.vision
+    dms.visionPolicyState.awarenessPercent = 100
+    dms.visionPolicyState.faceDetected = True
+    dms.visionPolicyState.isDistracted = False
+    dms.visionPolicyState.uncertainOffroadAlertPercent = 0
+    pm.send('driverMonitoringState', msg)
+    rk.keep_time()
 
 
 def dmonitoringd_thread():
   config_realtime_process([0, 1, 2, 3], 5)
+
+  if os.getenv("DISABLE_DRIVER"):
+    _dmonitoringd_no_driver_loop()
+    return
 
   params = Params()
   pm = messaging.PubMaster(['driverMonitoringState'])

@@ -194,6 +194,8 @@ def finalize_update() -> None:
 
 
 def handle_agnos_update() -> None:
+  cloudlog.warning("C3XL: AGNOS auto-update disabled for hardware safety")
+  return
   from openpilot.common.hardware.comma.agnos import AGNOS_MANIFEST_FILE, AGNOS_TICI_MANIFEST_FILE, flash_agnos_update, get_target_slot_number
 
   cur_version = HARDWARE.get_os_version()
