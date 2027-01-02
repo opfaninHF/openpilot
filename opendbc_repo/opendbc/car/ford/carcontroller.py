@@ -89,7 +89,20 @@ EDGE_CRAWL_LEAD_DIST_M = 18.0
 EDGE_CRAWL_CLOSE_DIST_M = 10.0
 EDGE_CRAWL_CLOSE_LEAD_V_MS = 4.5
 EDGE_CRAWL_CLOSE_GAS_CAP = 0.65       # 近距跟车正油门上限 (m/s^2)
+EDGE_CRAWL_STOPGO_DIST_M = 8.0        # < 8m 拥堵走走停停起步防猛窜区间
+EDGE_CRAWL_STOPGO_LEAD_V_MS = 3.0
+EDGE_CRAWL_STOPGO_GAS_CAP = 0.50      # 拥堵挪步起步温和油门上限 (m/s^2)
 EDGE_CRAWL_GAS_RISE_JERK = 0.8        # 低速正油门爬升斜率 (m/s^3)
+
+# 极低速近距拥堵防点头制动收敛（锐界 <6 km/h 时 ABS 液压实测增益约 1.8~2.1x，限制命令值防冷咬过冲）
+EDGE_CRAWL_BRAKE_FULL_V_MS = 1.4      # <= 5.0 km/h 全量生效
+EDGE_CRAWL_BRAKE_FADE_V_MS = 1.8      # >= 6.5 km/h 平滑淡出至不限制
+EDGE_CRAWL_BRAKE_MIN_DIST_M = 3.6     # <= 3.6m 无条件直通
+EDGE_CRAWL_BRAKE_FULL_DIST_M = 4.6    # >= 4.6m 柔和封顶
+EDGE_CRAWL_BRAKE_MAX_DIST_M = 8.0
+EDGE_CRAWL_BRAKE_MIN_TTC_S = 2.5      # TTC <= 2.5s 无条件直通
+EDGE_CRAWL_BRAKE_EMERGENCY_ACCEL = -1.2
+EDGE_CRAWL_BRAKE_CMD_CAP = -0.58      # 实测对应车身约 -1.0 ~ -1.2 m/s^2 柔和停稳
 
 
 def update_edge_brake_and_precharge(prev_brake: bool, prev_precharge: bool, accel: float,
@@ -282,6 +295,36 @@ def apply_edge_soft_brake_entry(accel: float, raw_accel: float, previous_accel: 
   return float(max(accel, previous_accel - jerk * ACC_CONTROL_DT))
 
 
+def apply_edge_crawl_brake_cap(accel: float, raw_accel: float, v_ego: float,
+                               lead_distance: float | None, lead_v_rel: float | None,
+                               fcw: bool, long_active: bool, standstill: bool,
+                               stopping: bool) -> float:
+  """Converge low-speed stop-and-go brake command (<6 km/h, 3.6~8m) to prevent 2x ABS hydraulic overshoot."""
+  if (not long_active or standstill or stopping or fcw or
+      accel >= EDGE_CRAWL_BRAKE_CMD_CAP or
+      raw_accel <= EDGE_CRAWL_BRAKE_EMERGENCY_ACCEL or
+      v_ego >= EDGE_CRAWL_BRAKE_FADE_V_MS):
+    return accel
+  if lead_distance is None or lead_v_rel is None or not (math.isfinite(lead_distance) and math.isfinite(lead_v_rel)):
+    return accel
+  if lead_distance <= EDGE_CRAWL_BRAKE_MIN_DIST_M or lead_distance >= EDGE_CRAWL_BRAKE_MAX_DIST_M:
+    return accel
+  closing_speed = max(0.0, -lead_v_rel)
+  if closing_speed > 0.0 and (lead_distance / closing_speed) <= EDGE_CRAWL_BRAKE_MIN_TTC_S:
+    return accel
+  dist_cap = float(np.interp(
+    lead_distance,
+    [EDGE_CRAWL_BRAKE_MIN_DIST_M, EDGE_CRAWL_BRAKE_FULL_DIST_M],
+    [EDGE_CRAWL_BRAKE_EMERGENCY_ACCEL, EDGE_CRAWL_BRAKE_CMD_CAP],
+  ))
+  cap = float(np.interp(
+    v_ego,
+    [EDGE_CRAWL_BRAKE_FULL_V_MS, EDGE_CRAWL_BRAKE_FADE_V_MS],
+    [dist_cap, EDGE_CRAWL_BRAKE_EMERGENCY_ACCEL],
+  ))
+  return float(max(accel, cap))
+
+
 def urban_approach_coast_gas(gas: float, v_ego: float, lead) -> float:
   if gas <= 0.0 or v_ego < URBAN_COAST_MIN_V_MS or lead is None or not lead.present:
     return gas
@@ -464,10 +507,18 @@ class CarController(CarControllerBase, LateralBaseExt, LateralAngleExt):
             # 低速跟车防窜油门柔化（消除一窜一刹坐摇摇车）
             if (CS.out.vEgo < EDGE_CRAWL_MAX_V_MS and lead is not None and lead.present and
                 lead_d is not None and lead_d < EDGE_CRAWL_LEAD_DIST_M and gas > 0.0):
-              if lead_d < EDGE_CRAWL_CLOSE_DIST_M and float(lead.vLead) < EDGE_CRAWL_CLOSE_LEAD_V_MS:
+              if lead_d < EDGE_CRAWL_STOPGO_DIST_M and float(lead.vLead) < EDGE_CRAWL_STOPGO_LEAD_V_MS:
+                gas = min(gas, EDGE_CRAWL_STOPGO_GAS_CAP)
+              elif lead_d < EDGE_CRAWL_CLOSE_DIST_M and float(lead.vLead) < EDGE_CRAWL_CLOSE_LEAD_V_MS:
                 gas = min(gas, EDGE_CRAWL_CLOSE_GAS_CAP)
               prev_pos_gas = max(self.gas, 0.0)
               gas = min(gas, prev_pos_gas + EDGE_CRAWL_GAS_RISE_JERK * ACC_CONTROL_DT)
+
+        # 2.5 极低速近距走走停停制动收敛（抑制 <6 km/h ABS 2x 液压冷咬点头，紧急/近距/stopping 无条件直通）
+        accel = apply_edge_crawl_brake_cap(
+          accel, raw_accel, CS.out.vEgo, lead_d, lead_vr, fcw_alert, CC.longActive,
+          CS.out.standstill, CC.actuators.longControlState == LongCtrlState.stopping,
+        )
 
         # 3. stopping 阶段未完全停稳时柔和建压，同时保证至少达到 -0.60 压住 8AT 怠速蠕行防前窜
         if (CC.longActive and CC.actuators.longControlState == LongCtrlState.stopping and
